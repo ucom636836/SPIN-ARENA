@@ -23,7 +23,8 @@ const SUMMARY_HEADER := (
     + "wall_friction,wall_bounce,effective_wall_friction,effective_wall_bounce,"
     + "wall_impacts,mean_restitution,max_restitution,max_wall_penetration_mm,"
     + "tilt_at_wall,max_tilt_after_wall,air_episodes,max_air_height_mm,"
-    + "max_up_velocity,min_normal_alignment,notes")
+    + "max_up_velocity,min_normal_alignment,precession_rate,precession_theory,"
+    + "precession_error,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -361,6 +362,9 @@ func _evaluate_case() -> Dictionary:
     var air_height := 0.0
     var up_vel := 0.0
     var alignment := 1.0
+    var prec_rate := -1.0
+    var prec_theory := -1.0
+    var prec_error := -1.0
 
     for c in runs:
         rebound = maxf(rebound, c.energy_rebound)
@@ -402,6 +406,19 @@ func _evaluate_case() -> Dictionary:
         air_height = maxf(air_height, c.max_air_height)
         up_vel = maxf(up_vel, c.max_up_velocity)
         alignment = minf(alignment, c.min_normal_alignment)
+        if test.max_precession_error_ratio >= 0.0:
+            var rate: float = c.precession_rate()
+            var theory: float = c.precession_theory(top.inertia.x, top.inertia.y,
+                DiagnosticTop.MASS, top.gravity * (1.0 if test.gravity_enabled else 0.0),
+                DiagnosticTop.BODY_Y - DiagnosticTop.TIP_RADIUS)
+            if rate > 0.0 and theory > 0.0:
+                var err: float = absf(rate - theory) / theory
+                if err > prec_error:
+                    prec_error = err
+                    prec_rate = rate
+                    prec_theory = theory
+            else:
+                notes.append("run %d precession not measurable" % c.run_index)
 
     # Repeatability: largest RPM gap to run 1 at the same step.
     var repeat_diff := 0.0
@@ -447,6 +464,12 @@ func _evaluate_case() -> Dictionary:
         if test.max_restitution_excess >= 0.0 and rest_max > allowed:
             notes.append("wall restitution %.4f above effective bounce %.3f + %.3f" % [
                 rest_max, PhysicsStateReset.effective_wall_bounce(test), test.max_restitution_excess])
+    if test.max_precession_error_ratio >= 0.0 and prec_error > test.max_precession_error_ratio:
+        notes.append("precession %.4f rad/s vs theory %.4f (error %.4f, limit %.4f)" % [
+            prec_rate, prec_theory, prec_error, test.max_precession_error_ratio])
+    elif prec_error >= 0.0:
+        info.append("precession %.4f rad/s vs theory %.4f (error %.5f)" % [
+            prec_rate, prec_theory, prec_error])
     if test.min_normal_alignment >= 0.0 and alignment < test.min_normal_alignment:
         notes.append("contact normal off its surface normal: |cos| %.4f (limit %.4f)" % [
             alignment, test.min_normal_alignment])
@@ -480,7 +503,8 @@ func _evaluate_case() -> Dictionary:
             impacts, rest_sum / rest_count if rest_count > 0 else -1.0, rest_max,
             wall_pen * 1000.0,
             tilt_wall_sum / tilt_wall_runs if tilt_wall_runs > 0 else -1.0,
-            tilt_after, air_eps, air_height * 1000.0, up_vel, alignment],
+            tilt_after, air_eps, air_height * 1000.0, up_vel, alignment,
+            prec_rate, prec_theory, prec_error],
     }
 
 
@@ -527,7 +551,8 @@ func _summary_line(r: Dictionary) -> String:
     notes.append_array(r.info)
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
         + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,"
-        + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,%s") % (
+        + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
+        + "%.5f,%.5f,%.6f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

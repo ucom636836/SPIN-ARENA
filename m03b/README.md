@@ -61,6 +61,7 @@ A negative limit in a case means "not checked".
 | Deepest wall penetration, same rule with the wall impact speed | `max_penetration_m` |
 | Wall restitution (centre-of-mass normal speed out / in) at most the effective wall bounce plus a margin, for impacts arriving at `min_restitution_speed_mps` or faster | `max_restitution_excess` |
 | Every contact normal lines up with its surface normal (floor +y, wall −x) | `min_normal_alignment` |
+| Steady precession rate matches the exact slow root (frictionless floor) | `max_precession_error_ratio`, `precession_from_s` |
 | No abnormal state (non-finite values, runaway speed, falling through) | always |
 
 Effective contact material follows the Godot Physics rule
@@ -75,6 +76,8 @@ the effective values are written to the summary.
 | B0-02 | Layer 1, free motion: no gravity, floor or drag; 900 RPM plus a 5 rad/s transverse kick |
 | B0-03 | Layer 1, free motion at high spin: 9000 RPM plus a 50 rad/s transverse kick |
 | B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
+| B2-01 … B2-06 | RPM study: 300 / 450 / 600 / 900 / 1500 / 3000 RPM, otherwise as B0-01, 3 runs, 30 s |
+| B2-P1, B2-P2, B2-P3 | Precession check: 900 / 1500 / 3000 RPM on a frictionless floor, 12 s; rate must match theory within 1% |
 | B1-B01, B1-B02, B1-B03 | Wall impact, friction study: wall friction 0.1 / 0.4 / 0.8, wall bounce 0.05, otherwise as B1-A |
 | B1-A01, B1-A02, B1-A03 | Wall impact, restitution study: wall bounce 0 / 0.05 / 0.10, wall friction 0.40. Launched 1 mm above the floor at 1.2 m/s toward a wall 55 mm away; the top slides on its tip and hits at about 1 m/s. 480 Hz, 5 runs |
 
@@ -204,6 +207,49 @@ Results (5 runs each, 480 Hz, wall bounce 0.05):
   ≈ 0.039 N·s, so the loss saturates. The same impulse throws the top
   sideways: 0.72 m/s after the impact, against 0.11 m/s at 0.1.
 - Measured restitution 0.038 / 0.050 / 0.050.
+
+## B2: launch RPM
+
+Theory for this top (I_y = 1.5625e-5, I_x = 8.08e-6 kg·m² about the
+centre of mass, centre of mass 18 mm above the tip bottom, 15.5 mm above
+the centre of the round tip): a sleeping top needs ω² > 4·m·g·l·I / I_y²,
+about 566 RPM with the tip held fixed and 326 RPM with the tip sliding
+freely.
+
+| Case | RPM | Body on floor | Max tilt | Tilt, 5–25 s |
+|---|---|---|---|---|
+| B2-01 | 300 | 0.27 s | 30.5° | – |
+| B2-02 | 450 | 1.21 s | 30.3° | – |
+| B2-03 | 600 | 28.3 s | 30.4° | 6.6–25.6° |
+| B2-04 | 900 | never (30 s) | 7.2° | 4.2–6.5° |
+| B2-05 | 1500 | never | 4.4° | 3.7–4.2° |
+| B2-06 | 3000 | never | 4.0° | 3.5–3.7° |
+
+The top falls quickly below the threshold band, slowly at its edge
+(600 RPM), and holds its tilt above it, as theory expects.
+
+B2-01 uses an energy-rise limit of 2e-4 instead of 1e-4. Its launch
+energy is small (0.034 J), and the 3.7 µJ rise (m·g·7.5 µm) happens
+after the fall, while tip and rim both rest on the floor: the tip's
+penetration gets 20 µm shallower, and the penetration correction only
+removes the deeper (rim) one. Weighting both depths by where the centre
+of mass lies between them was tried and dropped: the correction jumps
+whenever the tip touches down or lifts off, and the jumps read as energy
+gains of about 5e-4 in nine cases.
+
+### Precession
+
+On a frictionless floor the centre of mass stays put and the steady
+precession rate W solves I_x cos θ W² − I_y ω W + m g l = 0 with
+l = 15.5 mm (the floor pushes through the centre of the round tip). The
+measured rate (azimuth of the horizontal angular momentum, 2–12 s)
+matches the slow root within 0.07–0.10 % (B2-P1…P3). The simple
+m·g·l / (I_y·ω) with l = 18 mm is 13 % too high.
+
+With tip friction (B2-03…06) the rate is about 0.88 of that: the round
+tip slips sideways at ω·r_tip·sin θ (0.05 m/s at 3000 RPM), and the
+friction torque this causes is several times the gravity torque. This is
+the contact model's friction, not an integration error.
 
 ### Penetration on hard landings
 

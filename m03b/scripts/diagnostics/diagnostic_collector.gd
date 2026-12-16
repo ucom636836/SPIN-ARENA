@@ -83,6 +83,16 @@ var air_episodes: int = 0
 var max_air_height: float = 0.0
 var max_up_velocity: float = 0.0
 
+# Precession: unwrapped azimuth of the horizontal angular momentum, and
+# the mean tilt and axial spin over the same window.
+var precession_angle: float = 0.0
+var precession_time: float = 0.0
+var precession_tilt_sum: float = 0.0
+var precession_spin_sum: float = 0.0
+var precession_samples: int = 0
+var _prev_azimuth: float = NAN
+var _prev_azimuth_t: float = 0.0
+
 var _prev_e: float = NAN
 var _prev_lin_vel := Vector3.ZERO
 var _prev_pairs := {}   # "tip_floor" etc. -> contact count in the previous step
@@ -153,6 +163,18 @@ func record(s: Dictionary) -> void:
     e_end = e
 
     max_tilt = maxf(max_tilt, s.tilt)
+    if test.max_precession_error_ratio >= 0.0 and t >= test.precession_from_s:
+        var lh := Vector2(momentum.x, momentum.z)
+        if lh.length() > 1e-12:
+            var az: float = atan2(lh.y, lh.x)
+            if not is_nan(_prev_azimuth):
+                precession_angle += wrapf(az - _prev_azimuth, -PI, PI)
+                precession_time += t - _prev_azimuth_t
+            _prev_azimuth = az
+            _prev_azimuth_t = t
+            precession_tilt_sum += s.tilt
+            precession_spin_sum += absf(s.omega_axial)
+            precession_samples += 1
     max_tensor_mismatch = maxf(max_tensor_mismatch, s.tensor_mismatch)
     max_attitude_residual = maxf(max_attitude_residual, s.attitude_residual)
     bias_energy_sum += s.bias_energy
@@ -283,6 +305,26 @@ func _event(s: Dictionary, kind: String, pair: String,
 # Vectors are written as x;y;z so they stay in one CSV column.
 static func _vec(v: Vector3) -> String:
     return "%.6f;%.6f;%.6f" % [v.x, v.y, v.z]
+
+
+# Measured precession rate (rad/s, magnitude); -1 when not measured.
+func precession_rate() -> float:
+    if precession_time <= 0.0:
+        return -1.0
+    return absf(precession_angle) / precession_time
+
+
+# Exact slow steady-precession root for the mean tilt and spin of the
+# window; -1 when not measured or no real root.
+func precession_theory(ix: float, iy: float, m: float, g: float, l: float) -> float:
+    if precession_samples == 0:
+        return -1.0
+    var c: float = cos(deg_to_rad(precession_tilt_sum / precession_samples))
+    var w: float = precession_spin_sum / precession_samples
+    var disc: float = iy * iy * w * w - 4.0 * ix * c * m * g * l
+    if disc < 0.0 or c <= 0.0:
+        return -1.0
+    return (iy * w - sqrt(disc)) / (2.0 * ix * c)
 
 
 # Time spinning on the tip before the body first touches the floor.

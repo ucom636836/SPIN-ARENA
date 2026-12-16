@@ -80,6 +80,13 @@ extends Resource
 # Every contact normal must line up with the surface normal (floor +y,
 # wall -x) at least this well (|cos|).
 @export var min_normal_alignment: float = 0.99
+# Steady precession rate (azimuth of the horizontal angular momentum,
+# measured from precession_from_s to the end) against the exact slow
+# root for a top whose centre of mass stays put (frictionless floor):
+#   I_x cos(theta) W^2 - I_y w W + m g l = 0,
+# l = centre of mass to the centre of the round tip. Negative = off.
+@export var max_precession_error_ratio: float = -1.0
+@export var precession_from_s: float = 2.0
 
 @export_group("Convergence")
 # Compare with another case in the same suite (usually the same setup
