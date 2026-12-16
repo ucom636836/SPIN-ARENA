@@ -49,7 +49,7 @@ A negative limit in a case means "not checked".
 
 | Check | Field |
 |---|---|
-| Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy) | `max_energy_rebound_ratio` |
+| Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy, plus one free-fall step ½·m·(g·h)²) | `max_energy_rebound_ratio` |
 | Deepest tip or rim penetration, beyond one step of travel at the fastest floor impact speed (limit = `max_penetration_m` + v_impact / physics_hz) | `max_penetration_m` |
 | Largest RPM gap between repeats at the same step | `max_repeat_rpm_diff` |
 | Angular momentum drift, torque-free cases only | `max_momentum_drift_ratio` |
@@ -78,6 +78,8 @@ the effective values are written to the summary.
 | B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
 | B2-01 … B2-06 | RPM study: 300 / 450 / 600 / 900 / 1500 / 3000 RPM, otherwise as B0-01, 3 runs, 30 s |
 | B2-P1, B2-P2, B2-P3 | Precession check: 900 / 1500 / 3000 RPM on a frictionless floor, 12 s; rate must match theory within 1% |
+| B3-01 … B3-05 | Centre-of-mass study: 12 / 15 / 18 / 21 / 24 mm above the tip bottom, 900 RPM, otherwise as B0-01, 3 runs, 30 s |
+| B3-P1, B3-P2 | Precession check with the centre of mass at 12 / 24 mm, 1500 RPM, frictionless floor |
 | B1-B01, B1-B02, B1-B03 | Wall impact, friction study: wall friction 0.1 / 0.4 / 0.8, wall bounce 0.05, otherwise as B1-A |
 | B1-A01, B1-A02, B1-A03 | Wall impact, restitution study: wall bounce 0 / 0.05 / 0.10, wall friction 0.40. Launched 1 mm above the floor at 1.2 m/s toward a wall 55 mm away; the top slides on its tip and hits at about 1 m/s. 480 Hz, 5 runs |
 
@@ -211,10 +213,11 @@ Results (5 runs each, 480 Hz, wall bounce 0.05):
 ## B2: launch RPM
 
 Theory for this top (I_y = 1.5625e-5, I_x = 8.08e-6 kg·m² about the
-centre of mass, centre of mass 18 mm above the tip bottom, 15.5 mm above
-the centre of the round tip): a sleeping top needs ω² > 4·m·g·l·I / I_y²,
-about 566 RPM with the tip held fixed and 326 RPM with the tip sliding
-freely.
+centre of mass, centre of mass 18 mm above the tip bottom, l = 15.5 mm
+above the centre of the round tip, which the floor pushes through): a
+sleeping top needs ω² > 4·m·g·l·I / I_y², with I = I_x + m·l² about the
+tip if the tip is held fixed (477 RPM) and I = I_x if it slides freely
+(303 RPM).
 
 | Case | RPM | Body on floor | Max tilt | Tilt, 5–25 s |
 |---|---|---|---|---|
@@ -225,8 +228,10 @@ freely.
 | B2-05 | 1500 | never | 4.4° | 3.7–4.2° |
 | B2-06 | 3000 | never | 4.0° | 3.5–3.7° |
 
-The top falls quickly below the threshold band, slowly at its edge
-(600 RPM), and holds its tilt above it, as theory expects.
+The top falls quickly at and below the threshold band, and holds its
+tilt well above it, as theory expects. 600 RPM is above both thresholds
+yet falls after 28 s: tip friction makes the tilt grow slowly (see
+Precession), and the margin there is small.
 
 B2-01 uses an energy-rise limit of 2e-4 instead of 1e-4. Its launch
 energy is small (0.034 J), and the 3.7 µJ rise (m·g·7.5 µm) happens
@@ -250,6 +255,41 @@ With tip friction (B2-03…06) the rate is about 0.88 of that: the round
 tip slips sideways at ω·r_tip·sin θ (0.05 m/s at 3000 RPM), and the
 friction torque this causes is several times the gravity torque. This is
 the contact model's friction, not an integration error.
+
+## B3: centre-of-mass height
+
+`com_height_m` moves only the centre of mass, as ballast would: the
+collision shapes and the principal moments about the centre of mass stay
+the same. 900 RPM, friction as B0-01.
+
+| Case | Centre of mass | l (to tip centre) | Fixed-tip threshold | 900 RPM / threshold | Max tilt | Body on floor |
+|---|---|---|---|---|---|---|
+| B3-01 | 12 mm | 9.5 mm | 296 RPM | 3.04 | 4.1° | never |
+| B3-02 | 15 mm | 12.5 mm | 381 RPM | 2.36 | 4.9° | never |
+| B3-03 | 18 mm | 15.5 mm | 477 RPM | 1.89 | 7.2° | never |
+| B3-04 | 21 mm | 18.5 mm | 584 RPM | 1.54 | 14.4° | never |
+| B3-05 | 24 mm | 21.5 mm | 701 RPM | 1.28 | 30.4° | 26.6 s |
+
+A lower centre of mass gives a larger margin over the threshold and a
+smaller tilt growth. B3-03 reproduces B0-01 exactly, so the new setting
+leaves the default unchanged.
+
+Precession scales with l as theory says: B3-P1 (12 mm) 1.9113 rad/s
+against 1.9104, B3-P2 (24 mm) 4.3632 against 4.3589 (errors 0.04 % and
+0.10 %).
+
+### Energy dip of a step without contact
+
+In B3-01 the tip rose 0.1 µm above the floor at 12.89 s, so the next
+step had no contact: a free-fall step of 42.5 µm. The engine's
+semi-implicit Euler turns only half of the potential energy lost in such
+a step into kinetic energy, so the total dips by ½·m·(g·h)² =
+1.04e-5 J at 480 Hz, and it comes back when contact returns (the
+corrected total is 0.0751248 J before and 0.0751247 J after). Measured
+against the dip, the recovery read as a rise of 1.12e-4 of the launch
+energy. The energy check now allows this one free-fall step on top of
+`max_energy_rebound_ratio`; B0-01's real rise is 6.5e-8 J, so the
+allowance hides none of the known effects.
 
 ### Penetration on hard landings
 

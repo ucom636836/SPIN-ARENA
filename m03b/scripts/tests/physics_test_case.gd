@@ -33,6 +33,10 @@ extends Resource
 @export var floor_enabled: bool = true
 @export var air_drag_coefficient: float = 0.000000000015
 # Integrate the gyroscopic term GodotPhysics3D leaves out.
+# Height of the centre of mass above the tip bottom, along the spin axis.
+# Moves only the mass centre (as with ballast): the collision shapes and
+# the principal moments about the centre of mass stay the same.
+@export var com_height_m: float = 0.018
 @export var gyroscopic_correction: bool = true
 # Contact position-correction strength for this case (space parameter
 # contact_default_bias); negative = use the project setting.
@@ -54,7 +58,9 @@ extends Resource
 # Largest rise of total mechanical energy above its lowest earlier
 # value, as a fraction of the launch energy. Without external work
 # energy can only fall. Uses the penetration-corrected total: potential
-# energy counted as if the lowest point sat on the floor.
+# energy counted as if the lowest point sat on the floor. One free-fall
+# step of integration error, 1/2 m (g h)^2, is allowed on top: a step
+# that loses contact dips the total that much and it comes back.
 @export var max_energy_rebound_ratio: float = 0.0001
 # Deepest penetration into the floor or wall, on top of one step of travel
 # at the fastest impact speed: collision is checked once per step, so a
@@ -109,6 +115,8 @@ func validate() -> PackedStringArray:
         problems.append("physics_hz must be in [30, 1000]")
     if launch_rpm < 0.0:
         problems.append("launch_rpm must be >= 0")
+    if com_height_m <= DiagnosticTop.TIP_RADIUS or com_height_m > 0.05:
+        problems.append("com_height_m must be in (tip radius, 0.05]")
     for v in [top_friction, top_bounce, floor_friction, floor_bounce,
             wall_friction, wall_bounce]:
         if v < 0.0:

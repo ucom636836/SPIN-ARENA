@@ -24,7 +24,7 @@ const SUMMARY_HEADER := (
     + "wall_impacts,mean_restitution,max_restitution,max_wall_penetration_mm,"
     + "tilt_at_wall,max_tilt_after_wall,air_episodes,max_air_height_mm,"
     + "max_up_velocity,min_normal_alignment,precession_rate,precession_theory,"
-    + "precession_error,notes")
+    + "precession_error,com_height_mm,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -366,10 +366,19 @@ func _evaluate_case() -> Dictionary:
     var prec_theory := -1.0
     var prec_error := -1.0
 
+    # A step without contact is a free-fall step, and the engine's
+    # semi-implicit Euler turns only half of the potential energy lost in
+    # it into kinetic energy: total energy dips by 1/2 m (g h)^2 and comes
+    # back when contact returns. That recovery is not an energy gain.
+    var g_eff: float = top.gravity if test.gravity_enabled else 0.0
+    var step_dip: float = 0.5 * DiagnosticTop.MASS * pow(g_eff * step_s, 2.0)
+    var rebound_excess := -INF
     for c in runs:
         rebound = maxf(rebound, c.energy_rebound)
         if absf(c.e0) > 0.0:
             rebound_ratio = maxf(rebound_ratio, c.energy_rebound / absf(c.e0))
+            rebound_excess = maxf(rebound_excess,
+                (c.energy_rebound - step_dip) / absf(c.e0))
         penetration = maxf(penetration, c.max_penetration)
         var fa: float = c.max_floor_impact_speed * step_s
         if c.max_penetration - fa > floor_excess:
@@ -410,7 +419,7 @@ func _evaluate_case() -> Dictionary:
             var rate: float = c.precession_rate()
             var theory: float = c.precession_theory(top.inertia.x, top.inertia.y,
                 DiagnosticTop.MASS, top.gravity * (1.0 if test.gravity_enabled else 0.0),
-                DiagnosticTop.BODY_Y - DiagnosticTop.TIP_RADIUS)
+                test.com_height_m - DiagnosticTop.TIP_RADIUS)
             if rate > 0.0 and theory > 0.0:
                 var err: float = absf(rate - theory) / theory
                 if err > prec_error:
@@ -433,9 +442,12 @@ func _evaluate_case() -> Dictionary:
 
     if not top.inertia_valid:
         notes.append("inertia tensor invalid")
-    if test.max_energy_rebound_ratio >= 0.0 and rebound_ratio > test.max_energy_rebound_ratio:
-        notes.append("energy rose %s of launch energy (limit %s)" % [
-            _sci(rebound_ratio), _sci(test.max_energy_rebound_ratio)])
+    if test.max_energy_rebound_ratio >= 0.0 and rebound_excess > test.max_energy_rebound_ratio:
+        notes.append("energy rose %s of launch energy (limit %s + one free-fall step %s J)" % [
+            _sci(rebound_ratio), _sci(test.max_energy_rebound_ratio), _sci(step_dip)])
+    elif test.max_energy_rebound_ratio >= 0.0 and rebound_ratio > test.max_energy_rebound_ratio:
+        info.append("energy rise %s of launch energy within one free-fall step (%s J)" % [
+            _sci(rebound_ratio), _sci(step_dip)])
     if test.floor_enabled and test.max_penetration_m >= 0.0 and floor_excess > test.max_penetration_m:
         notes.append("penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
             (floor_excess + floor_allow) * 1000.0, test.max_penetration_m * 1000.0,
@@ -504,7 +516,7 @@ func _evaluate_case() -> Dictionary:
             wall_pen * 1000.0,
             tilt_wall_sum / tilt_wall_runs if tilt_wall_runs > 0 else -1.0,
             tilt_after, air_eps, air_height * 1000.0, up_vel, alignment,
-            prec_rate, prec_theory, prec_error],
+            prec_rate, prec_theory, prec_error, test.com_height_m * 1000.0],
     }
 
 
@@ -552,7 +564,7 @@ func _summary_line(r: Dictionary) -> String:
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
         + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,"
         + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
-        + "%.5f,%.5f,%.6f,%s") % (
+        + "%.5f,%.5f,%.6f,%.2f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

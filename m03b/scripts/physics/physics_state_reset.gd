@@ -57,6 +57,7 @@ static func reset(
 
     top.air_drag_coefficient = test.air_drag_coefficient
     top.gyroscopic_correction = test.gyroscopic_correction
+    top.center_of_mass = Vector3(0.0, test.com_height_m, 0.0)
 
     var bias: float = test.contact_bias
     if bias < 0.0:
