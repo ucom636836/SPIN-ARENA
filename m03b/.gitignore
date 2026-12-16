@@ -7,3 +7,6 @@ export_presets.cfg
 
 # Local test output
 results/
+
+# Local engine switch (see jolt_override.cfg)
+override.cfg

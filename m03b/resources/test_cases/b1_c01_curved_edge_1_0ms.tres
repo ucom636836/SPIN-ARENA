@@ -42,3 +42,4 @@ edge_bounce = 0.05
 edge_enabled = true
 edge_radius_m = 0.03
 edge_segments = 24
+regression_metrics = false

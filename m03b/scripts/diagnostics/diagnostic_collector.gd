@@ -66,6 +66,8 @@ var max_edge_penetration: float = 0.0
 var max_com_y: float = -INF
 var start_com_y: float = NAN
 var edge_contact_steps: int = 0
+# Steps with speculative (not touching) contacts, which are left out.
+var speculative_steps: int = 0
 var max_tensor_mismatch: float = 0.0
 var first_tip_contact: float = -1.0       # tip on the floor
 var fall_time: float = -1.0               # body on the floor
@@ -284,6 +286,8 @@ func record(s: Dictionary) -> void:
         start_com_y = s.com_y
     if pairs.tip_edge + pairs.body_edge > 0:
         edge_contact_steps += 1
+    if int(s.get("speculative_contacts", 0)) > 0:
+        speculative_steps += 1
 
     if test.floor_enabled:
         var below: bool = s.rim_clearance <= 0.0

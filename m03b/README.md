@@ -495,3 +495,24 @@ For M1: at combat speeds, penetration of a few mm is normal at 480 Hz,
 continuous CD does not help wall impacts, and where it acts on landings
 it removes impact energy before the contact, so restitution measured on
 such impacts would be too low.
+
+## M1.0 changes (engine comparison)
+
+Results and the comparison with Jolt: `../docs/M1.0_RESULTS.md`.
+
+- **Choosing the engine.** The physics engine is fixed at start-up. Copy
+  `jolt_override.cfg` to `override.cfg` (Godot 4.4 or later) to run on
+  Jolt; delete it to go back to GodotPhysics3D. `override.cfg` is git
+  ignored. `run_info.csv` records the engine and the Jolt settings.
+- **Only real contacts count.** A contact counts if it is at most
+  `contact_touch_tolerance_m` (0.1 mm) apart or carries solver impulse.
+  Jolt also reports speculative contacts, several mm apart, so the solver
+  can stop a fast body early; those without impulse are left out and
+  counted in `speculative_steps`. GodotPhysics3D reports none.
+- **Curved edge lead-in.** The edge profile now starts 100 mm before
+  `edge_x_m`, 3 mm under the floor, and rises to the floor at `edge_x_m`
+  (1.7°). A box corner at floor level is hit by a part sliding over the
+  seam (a ghost collision on Jolt); the real arena has no such corner.
+- **`regression_metrics = false`** limits the regression check to
+  PASS/FAIL. The B1-C cases use it, because on GodotPhysics3D their
+  metrics differ from one process to the next.

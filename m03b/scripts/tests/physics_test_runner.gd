@@ -35,7 +35,7 @@ const SUMMARY_HEADER := (
     + "continuous_cd,max_floor_impact_speed,max_wall_impact_speed,"
     + "floor_pen_per_step_travel,wall_pen_per_step_travel,"
     + "edge_contact_time,max_edge_penetration_mm,max_edge_impact_speed,"
-    + "max_com_rise_mm,max_air_time,notes")
+    + "max_com_rise_mm,max_air_time,speculative_steps,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -222,6 +222,13 @@ func _write_run_info() -> void:
         "physics/3d/solver/contact_max_separation",
         "physics/3d/solver/solver_iterations",
         "physics/3d/solver/default_contact_bias",
+        # Jolt Physics (Godot 4.4+); see jolt_override.cfg.
+        "physics/jolt_physics_3d/limits/max_angular_velocity",
+        "physics/jolt_physics_3d/simulation/penetration_slop",
+        "physics/jolt_physics_3d/simulation/speculative_contact_distance",
+        "physics/jolt_physics_3d/simulation/bounce_velocity_threshold",
+        "physics/jolt_physics_3d/simulation/allow_sleep",
+        "physics/jolt_physics_3d/simulation/body_pair_contact_cache_enabled",
     ]:
         lines.append("%s,%s" % [key, str(ProjectSettings.get_setting(key, "<missing>"))])
         run_info[key] = str(ProjectSettings.get_setting(key, "<missing>"))
@@ -338,7 +345,12 @@ func _finish() -> void:
             exporter.errors.append("could not write baseline " + baseline_path)
         regression.missing = true
     else:
-        regression.compare(RegressionBaseline.read_file(baseline_path), summary_lines)
+        var status_only: Array = []
+        for c in cases:
+            if not c.regression_metrics:
+                status_only.append(c.test_id)
+        regression.compare(RegressionBaseline.read_file(baseline_path), summary_lines,
+            status_only)
     exporter.write_lines("regression.csv", regression.csv_lines())
     var elapsed: float = (Time.get_ticks_msec() - started_msec) / 1000.0
     exporter.write_lines("report.md", ReportWriter.build(
@@ -405,6 +417,7 @@ func _evaluate_case() -> Dictionary:
     var edge_time := 0.0
     var com_rise := 0.0
     var air_time := 0.0
+    var spec_steps := 0
     var step_s: float = 1.0 / test.physics_hz
     var m_drift := 0.0
     var e_drift := 0.0
@@ -464,6 +477,7 @@ func _evaluate_case() -> Dictionary:
         if c.max_com_y > -INF and not is_nan(c.start_com_y):
             com_rise = maxf(com_rise, c.max_com_y - c.start_com_y)
         air_time = maxf(air_time, c.max_air_time)
+        spec_steps = maxi(spec_steps, c.speculative_steps)
         var wa: float = c.max_wall_impact_speed * step_s
         if wa > 0.0:
             wall_ratio = maxf(wall_ratio, c.max_wall_penetration / wa)
@@ -608,7 +622,7 @@ func _evaluate_case() -> Dictionary:
             test.mass_model, _sci(top.inertia.x), _sci(top.inertia.y),
             top.weight_y * 1000.0 if test.mass_model == "parts" else -1.0,
             str(test.continuous_cd), floor_speed, wall_speed, floor_ratio, wall_ratio,
-            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time],
+            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time, spec_steps],
     }
 
 
@@ -658,7 +672,7 @@ func _summary_line(r: Dictionary) -> String:
         + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
         + "%.5f,%.5f,%.6f,%.2f,%s,%s,%s,%.3f,"
         + "%s,%.4f,%.4f,%.3f,%.3f,"
-        + "%.4f,%.4f,%.4f,%.3f,%.4f,%s") % (
+        + "%.4f,%.4f,%.4f,%.3f,%.4f,%d,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

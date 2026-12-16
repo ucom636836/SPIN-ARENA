@@ -85,7 +85,10 @@ static func write_file(path: String, lines: Array) -> bool:
     return true
 
 
-func compare(baseline_lines: Array, current_lines: Array) -> void:
+# status_only: ids whose metrics are not reproducible between processes;
+# only their PASS/FAIL is compared.
+func compare(baseline_lines: Array, current_lines: Array,
+        status_only: Array = []) -> void:
     rows = []
     regressions = 0
     new_cases = PackedStringArray()
@@ -104,6 +107,8 @@ func compare(baseline_lines: Array, current_lines: Array) -> void:
         var c: Dictionary = now[id]
         var same_status: bool = b.get("status", "") == c.get("status", "")
         _add(id, "status", b.get("status", ""), c.get("status", ""), "same", same_status)
+        if status_only.has(id):
+            continue
         for metric in TOLERANCES:
             if not b.has(metric) or not c.has(metric):
                 continue

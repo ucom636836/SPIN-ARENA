@@ -61,6 +61,11 @@ extends Resource
 @export_enum("uniform", "parts") var mass_model: String = "uniform"
 # Godot's continuous collision detection for the top (linear motion only).
 @export var continuous_cd: bool = true
+# Contacts further apart than this are speculative, not touching (m).
+@export var contact_touch_tolerance_m: float = 0.0001
+# false: the regression check compares only PASS/FAIL, for a case whose
+# metrics differ between processes (B1-C on GodotPhysics3D).
+@export var regression_metrics: bool = true
 @export var gyroscopic_correction: bool = true
 # Contact position-correction strength for this case (space parameter
 # contact_default_bias); negative = use the project setting.

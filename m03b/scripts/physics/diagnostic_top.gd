@@ -29,6 +29,8 @@ const SHAPE_BODY: int = 0
 const SHAPE_TIP: int = 1
 const SHAPE_WEIGHT: int = 2
 
+# A contact this far apart or less counts as touching (m).
+var touch_tolerance: float = 0.0001
 var mass_model: String = "uniform"
 # Centre height of the weight disc ("parts" model only).
 var weight_y: float = 0.0
@@ -423,10 +425,24 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
     var e_rot: float = 0.5 * omega.dot(momentum)
     var e_pot: float = MASS * gravity * gravity_scale * com.y
 
+    # A contact counts if it touches or the solver pushed through it. Jolt
+    # also reports speculative contacts, up to speculative_contact_distance
+    # apart; one that carries no impulse is not contact, one that does is
+    # the impact itself, caught before the bodies meet (M1.0).
     var contacts: Array[Dictionary] = []
+    var speculative: int = 0
     for i in state.get_contact_count():
         var shape: int = state.get_contact_local_shape(i)
         var other_obj: Object = state.get_contact_collider_object(i)
+        var n: Vector3 = state.get_contact_local_normal(i)
+        var separation: float = 0.0
+        if n.length() > 0.0:
+            separation = -(state.get_contact_collider_position(i)
+                - state.get_contact_local_position(i)).dot(n.normalized())
+        var impulse: Vector3 = state.get_contact_impulse(i)
+        if separation > touch_tolerance and impulse.length() <= 0.0:
+            speculative += 1
+            continue
         contacts.append({
             # The weight disc counts as part of the body.
             "part": "tip" if shape == SHAPE_TIP else "body",
@@ -435,9 +451,12 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
             "collider_position": state.get_contact_collider_position(i),
             "normal": state.get_contact_local_normal(i),
             "velocity": state.get_contact_local_velocity_at_position(i),
+            "separation": separation,
+            "impulse": impulse,
         })
 
     collector.record({
+        "speculative_contacts": speculative,
         "step": step_index,
         "time": time_s,
         "rpm_signed": spin * 60.0 / TAU,

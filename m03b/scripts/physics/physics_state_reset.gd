@@ -64,7 +64,14 @@ static func edge_profile(test: PhysicsTestCase) -> PackedVector2Array:
     var x0: float = test.edge_x_m
     var r: float = test.edge_radius_m
     var profile := PackedVector2Array()
-    for i in range(test.edge_segments + 1):
+    # Lead-in rising 3 mm over 100 mm (1.7 deg) to the floor at x0: a box
+    # corner at or just under the floor gets hit by a part sliding over the
+    # seam (a ghost collision; the real arena runs on without a corner), so
+    # the first corner is buried deeper than any part sinks and than Jolt's
+    # speculative contact distance.
+    profile.append(Vector2(x0 - 0.1, -0.003))
+    profile.append(Vector2(x0, 0.0))
+    for i in range(1, test.edge_segments + 1):
         var phi: float = PI * 0.5 * float(i) / test.edge_segments
         profile.append(Vector2(x0 + r * sin(phi), r - r * cos(phi)))
     profile.append(Vector2(x0 + r, r + 0.02))
@@ -160,6 +167,7 @@ static func reset(
     top.gyroscopic_correction = test.gyroscopic_correction
     top.configure_mass(test.mass_model, test.com_height_m)
     top.continuous_cd = test.continuous_cd
+    top.touch_tolerance = test.contact_touch_tolerance_m
 
     var bias: float = test.contact_bias
     if bias < 0.0:
