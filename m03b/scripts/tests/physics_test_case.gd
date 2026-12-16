@@ -1,0 +1,73 @@
+class_name PhysicsTestCase
+extends Resource
+
+# One physics test: initial conditions, world settings, run
+# length and PASS/FAIL limits. Saved as .tres files under
+# res://resources/test_cases/ and loaded by PhysicsTestRunner.
+#
+# A negative limit means "not checked".
+
+@export var test_id: String = ""
+@export_multiline var description: String = ""
+
+@export_group("Launch")
+@export var launch_rpm: float = 900.0
+@export var launch_tilt_deg: float = 4.0
+# Initial angular velocity across the spin axis (wobble kick).
+@export var launch_transverse_radps: float = 0.0
+# Height of the body origin (bottom of the tip) at launch.
+@export var start_height_m: float = 0.035
+
+@export_group("World")
+@export var physics_hz: int = 120
+@export var gravity_enabled: bool = true
+@export var floor_enabled: bool = true
+@export var air_drag_coefficient: float = 0.000000000015
+
+@export_group("Materials")
+@export var top_friction: float = 0.42
+@export var top_bounce: float = 0.0
+@export var floor_friction: float = 0.45
+@export var floor_bounce: float = 0.0
+
+@export_group("Run")
+@export var repeats: int = 5
+@export var max_duration_s: float = 30.0
+# Stop once RPM drops below this after the first second (0 = off).
+@export var stop_rpm: float = 60.0
+
+@export_group("Pass criteria")
+# Largest rise of total mechanical energy above its lowest earlier
+# value, as a fraction of the launch energy. Without external work
+# energy can only fall.
+@export var max_energy_rebound_ratio: float = 0.0001
+@export var max_penetration_m: float = 0.001
+# Largest RPM difference between repeats at the same step.
+@export var max_repeat_rpm_diff: float = 1.0
+# |L(t) - L(0)| / |L(0)|: only meaningful without external torque.
+@export var max_momentum_drift_ratio: float = -1.0
+# |E(t) - E(0)| / E(0): only meaningful without dissipation.
+@export var max_energy_drift_ratio: float = -1.0
+# First sample RPM must match launch_rpm within this fraction.
+@export var initial_rpm_tolerance_ratio: float = 0.001
+@export var max_tensor_mismatch: float = 0.001
+
+
+# Problems that make the case unusable, empty if valid.
+func validate() -> PackedStringArray:
+    var problems := PackedStringArray()
+    if test_id.is_empty():
+        problems.append("test_id is empty")
+    if repeats < 1:
+        problems.append("repeats must be >= 1")
+    if max_duration_s <= 0.0 or max_duration_s > 30.0:
+        problems.append("max_duration_s must be in (0, 30]")
+    if physics_hz < 30 or physics_hz > 1000:
+        problems.append("physics_hz must be in [30, 1000]")
+    if launch_rpm < 0.0:
+        problems.append("launch_rpm must be >= 0")
+    for v in [top_friction, top_bounce, floor_friction, floor_bounce]:
+        if v < 0.0:
+            problems.append("material values must be >= 0")
+            break
+    return problems
