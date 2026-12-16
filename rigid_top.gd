@@ -15,18 +15,23 @@ var launch_tilt_deg: float = 4.0
 @export var residual_contact_torque_nm: float = 0.0
 @export var stop_rpm: float = 60.0
 
+# World-space height of the ground's top surface.
+@export var ground_y: float = 0.0
+
 const BODY_MASS: float = 0.05
 const BODY_RADIUS: float = 0.025
 const BODY_HEIGHT: float = 0.008
 const TIP_RADIUS: float = 0.0025
 const TOP_CENTER_Y: float = 0.018
+const START_HEIGHT: float = 0.035
 
 const MAX_LINEAR_SPEED: float = 20.0
 const MAX_ANGULAR_SPEED: float = 2000.0
 
+# Reset no longer goes through the physics step:
+# it freezes the body directly (see request_reset).
 enum Command {
     NONE,
-    RESET,
     LAUNCH
 }
 
@@ -41,7 +46,11 @@ var contact_count: int = 0
 var linear_speed: float = 0.0
 var angular_speed: float = 0.0
 var kinetic_energy_j: float = 0.0
+
+# Lowest point of each collision shape above the ground.
+# Negative values are penetration depth.
 var ground_clearance_m: float = 0.0
+var rim_clearance_m: float = 0.0
 
 var abnormal_state: bool = false
 var last_error: String = ""
@@ -50,7 +59,8 @@ var last_error: String = ""
 func _ready() -> void:
     mass = BODY_MASS
 
-    # Cylinder inertia approximation
+    # Solid-cylinder principal moments about the centre of mass,
+    # in body axes (y = spin axis).
     inertia = Vector3(
         BODY_MASS * (
             3.0 * BODY_RADIUS * BODY_RADIUS
@@ -65,6 +75,9 @@ func _ready() -> void:
         ) / 12.0
     )
 
+    # Body-local coordinates: same frame as the collision
+    # shapes below, so the centre of mass sits at the
+    # centre of the body cylinder.
     center_of_mass_mode = (
         RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
     )
@@ -96,6 +109,9 @@ func _ready() -> void:
 
     collision_layer = 1
     collision_mask = 1
+
+    # Standby holds the top completely still.
+    freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 
     _create_geometry()
     request_reset()
@@ -212,48 +228,70 @@ func _cylinder_mesh(
     add_child(visual)
 
 
+func _start_transform() -> Transform3D:
+    return Transform3D(
+        Basis(
+            Vector3.RIGHT,
+            deg_to_rad(launch_tilt_deg)
+        ),
+        Vector3(0, START_HEIGHT, 0)
+    )
+
+
+# Standby: freeze the top at the start pose so gravity
+# cannot move it until the next launch.
 func request_reset() -> void:
-    pending_command = Command.RESET
+    pending_command = Command.NONE
+    launched = false
+    elapsed = 0.0
+    last_error = ""
+
+    freeze = true
+
+    global_transform = _start_transform()
+    linear_velocity = Vector3.ZERO
+    angular_velocity = Vector3.ZERO
+
+    _record_state(
+        global_transform,
+        Vector3.ZERO,
+        Vector3.ZERO,
+        0
+    )
 
 
 func request_launch() -> void:
+    last_error = ""
     pending_command = Command.LAUNCH
+    freeze = false
 
 
 func _integrate_forces(
     state: PhysicsDirectBodyState3D
 ) -> void:
 
-    if pending_command != Command.NONE:
-
-        var command: Command = pending_command
+    if pending_command == Command.LAUNCH:
 
         pending_command = Command.NONE
 
-        var initial_basis := Basis(
-            Vector3.RIGHT,
-            deg_to_rad(launch_tilt_deg)
-        )
+        var start: Transform3D = _start_transform()
 
-        state.transform = Transform3D(
-            initial_basis,
-            Vector3(0, 0.035, 0)
-        )
-
+        state.transform = start
         state.linear_velocity = Vector3.ZERO
-        state.angular_velocity = Vector3.ZERO
+        state.angular_velocity = (
+            start.basis.y.normalized()
+            * (launch_rpm * TAU / 60.0)
+        )
 
         elapsed = 0.0
+        launched = true
 
-        launched = command == Command.LAUNCH
-
-        if launched:
-            state.angular_velocity = (
-                initial_basis.y.normalized()
-                * (launch_rpm * TAU / 60.0)
-            )
-
-        _record_state(state)
+        _record_state(
+            state.transform,
+            state.linear_velocity,
+            state.angular_velocity,
+            state.get_contact_count()
+        )
         return
 
     if launched:
@@ -268,60 +306,59 @@ func _integrate_forces(
             state.angular_velocity.dot(axis)
         )
 
-        if absf(spin) > 0.001:
+        # The spin axis is a principal axis, so its moment
+        # of inertia is inertia.y: no matrix inverse needed.
+        var axis_inertia: float = inertia.y
 
-            var inverse_axis_inertia: float = (
-                axis.dot(
-                    state.inverse_inertia_tensor * axis
+        if absf(spin) > 0.001 and axis_inertia > 0.0:
+
+            var torque_magnitude: float = (
+                maxf(
+                    0.0,
+                    residual_contact_torque_nm
                 )
+                +
+                maxf(
+                    0.0,
+                    air_drag_coefficient
+                ) * spin * spin
             )
 
-            if inverse_axis_inertia > 0.000000001:
+            # Never brake past zero spin in one step.
+            var torque_limit: float = (
+                absf(spin)
+                * axis_inertia
+                / state.step
+            )
 
-                var torque_magnitude: float = (
-                    maxf(
-                        0.0,
-                        residual_contact_torque_nm
-                    )
-                    +
-                    maxf(
-                        0.0,
-                        air_drag_coefficient
-                    ) * spin * spin
+            state.apply_torque(
+                -signf(spin)
+                * minf(
+                    torque_magnitude,
+                    torque_limit
                 )
+                * axis
+            )
 
-                var torque_limit: float = (
-                    absf(spin)
-                    /
-                    (
-                        inverse_axis_inertia
-                        * state.step
-                    )
-                )
-
-                state.apply_torque(
-                    -signf(spin)
-                    * minf(
-                        torque_magnitude,
-                        torque_limit
-                    )
-                    * axis
-                )
-
-    _record_state(state)
+    _record_state(
+        state.transform,
+        state.linear_velocity,
+        state.angular_velocity,
+        state.get_contact_count()
+    )
 
 
 func _record_state(
-    state: PhysicsDirectBodyState3D
+    xform: Transform3D,
+    lin_vel: Vector3,
+    ang_vel: Vector3,
+    contacts: int
 ) -> void:
 
-    var axis: Vector3 = (
-        state.transform.basis.y.normalized()
-    )
+    var body_basis: Basis = xform.basis.orthonormalized()
+    var axis: Vector3 = body_basis.y
 
-    var spin: float = (
-        state.angular_velocity.dot(axis)
-    )
+    var spin: float = ang_vel.dot(axis)
 
     rpm = (
         absf(spin)
@@ -339,63 +376,44 @@ func _record_state(
         )
     )
 
-    contact_count = state.get_contact_count()
+    contact_count = contacts
 
-    linear_speed = (
-        state.linear_velocity.length()
+    linear_speed = lin_vel.length()
+    angular_speed = ang_vel.length()
+
+    # Rotational kinetic energy in the body's principal
+    # frame: 0.5 * (Ix wx^2 + Iy wy^2 + Iz wz^2).
+    var w: Vector3 = body_basis.transposed() * ang_vel
+
+    var rotational_energy: float = 0.5 * (
+        inertia.x * w.x * w.x
+        + inertia.y * w.y * w.y
+        + inertia.z * w.z * w.z
     )
-
-    angular_speed = (
-        state.angular_velocity.length()
-    )
-
-    # Rotational kinetic energy
-    var inv_inertia: Basis = (
-        state.inverse_inertia_tensor
-    )
-
-    var determinant: float = (
-        inv_inertia.determinant()
-    )
-
-    var rotational_energy: float = 0.0
-
-    if absf(determinant) > 0.000000000001:
-
-        rotational_energy = (
-            0.5
-            * state.angular_velocity.dot(
-                inv_inertia.inverse()
-                * state.angular_velocity
-            )
-        )
 
     kinetic_energy_j = (
         0.5
         * mass
-        * state.linear_velocity.length_squared()
+        * lin_vel.length_squared()
         +
         rotational_energy
     )
 
-    # Approximate clearance
-    ground_clearance_m = (
-        state.transform.origin.y
-        - TIP_RADIUS
-    )
+    _update_clearance(xform.origin, axis)
 
     abnormal_state = not (
         is_finite(rpm)
         and is_finite(tilt_degrees)
         and is_finite(kinetic_energy_j)
         and is_finite(linear_speed)
+        and is_finite(ground_clearance_m)
     )
 
     abnormal_state = (
         abnormal_state
         or linear_speed > MAX_LINEAR_SPEED
         or angular_speed > MAX_ANGULAR_SPEED
-        or state.transform.origin.y < -0.02
+        or xform.origin.y < ground_y - 0.02
     )
 
     if abnormal_state and last_error.is_empty():
@@ -403,3 +421,35 @@ func _record_state(
         last_error = (
             "Non-finite or implausible rigid-body state"
         )
+
+
+# Exact clearance of each collision shape against the
+# horizontal ground plane at ground_y.
+func _update_clearance(
+    origin: Vector3,
+    axis: Vector3
+) -> void:
+
+    # Tip sphere: centre is TIP_RADIUS up the spin axis.
+    var tip_center: Vector3 = origin + axis * TIP_RADIUS
+
+    ground_clearance_m = (
+        tip_center.y
+        - TIP_RADIUS
+        - ground_y
+    )
+
+    # Body cylinder: lowest point of its bottom rim.
+    var body_center: Vector3 = (
+        origin + axis * TOP_CENTER_Y
+    )
+
+    var up: float = clampf(absf(axis.y), 0.0, 1.0)
+
+    var rim_low: float = (
+        body_center.y
+        - 0.5 * BODY_HEIGHT * up
+        - BODY_RADIUS * sqrt(1.0 - up * up)
+    )
+
+    rim_clearance_m = rim_low - ground_y

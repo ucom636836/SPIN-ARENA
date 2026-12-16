@@ -6,8 +6,11 @@ const CSV_HEADER: String = (
     "time_s,rpm,tilt_deg,contact_count,"
     + "height_m,linear_speed_mps,"
     + "angular_speed_radps,kinetic_energy_j,"
-    + "clearance_approx_m,abnormal"
+    + "tip_clearance_m,rim_clearance_m,abnormal"
 )
+
+# Physics rates to compare for spin stability.
+const TICK_RATES: Array[int] = [60, 120, 240]
 
 var top: RigidTop
 var label: Label
@@ -89,15 +92,17 @@ func _build_world() -> void:
 
     var shape := BoxShape3D.new()
 
+    # Thick slab (top surface stays at y = 0) so a
+    # deep contact cannot tunnel through to the far side.
     shape.size = Vector3(
         0.7,
-        0.01,
+        0.2,
         0.7
     )
 
     shape_node.shape = shape
 
-    shape_node.position.y = -0.005
+    shape_node.position.y = -0.1
 
     ground.add_child(shape_node)
 
@@ -109,7 +114,7 @@ func _build_world() -> void:
     mesh.size = shape.size
 
     mesh_node.mesh = mesh
-    mesh_node.position.y = -0.005
+    mesh_node.position.y = -0.1
 
     var mat := StandardMaterial3D.new()
 
@@ -152,6 +157,23 @@ func _build_ui() -> void:
     label = Label.new()
     stack.add_child(label)
 
+    var tick_select := OptionButton.new()
+
+    for hz in TICK_RATES:
+        tick_select.add_item("Physics: %d Hz" % hz)
+
+    tick_select.select(
+        maxi(
+            0,
+            TICK_RATES.find(
+                Engine.physics_ticks_per_second
+            )
+        )
+    )
+
+    tick_select.item_selected.connect(_set_tick_rate)
+    stack.add_child(tick_select)
+
     var launch_button := Button.new()
     launch_button.text = "Launch / Restart"
     launch_button.pressed.connect(_launch)
@@ -176,6 +198,17 @@ func _build_ui() -> void:
     )
 
     stack.add_child(note)
+
+
+func _set_tick_rate(index: int) -> void:
+    var hz: int = TICK_RATES[index]
+
+    Engine.physics_ticks_per_second = hz
+
+    # Let slow frames catch up at high tick rates.
+    Engine.max_physics_steps_per_frame = maxi(8, ceili(hz / 15.0))
+
+    _reset()
 
 
 func _launch() -> void:
@@ -233,7 +266,7 @@ func _sample() -> void:
     # ("a" + "b" % args would apply % to "b" only.)
     var fmt: String = (
         "%.4f,%.3f,%.3f,%d,%.5f,"
-        + "%.5f,%.5f,%.7f,%.6f,%d"
+        + "%.5f,%.5f,%.7f,%.6f,%.6f,%d"
     )
 
     samples.append(
@@ -247,6 +280,7 @@ func _sample() -> void:
             top.angular_speed,
             top.kinetic_energy_j,
             top.ground_clearance_m,
+            top.rim_clearance_m,
             int(top.abnormal_state)
         ]
     )
@@ -257,15 +291,19 @@ func _update_label() -> void:
         return
 
     label.text = (
-        "Time: %.2f s\n"
+        "Physics: %d Hz\n"
+        + "Time: %.2f s\n"
         + "Spin: %.1f RPM\n"
         + "Tilt: %.1f deg\n"
         + "Contacts: %d\n"
         + "Height: %.4f m\n"
         + "Speed: %.3f m/s\n"
         + "Kinetic E: %.6f J\n"
+        + "Tip clearance: %.5f m\n"
+        + "Rim clearance: %.5f m\n"
         + "Abnormal: %s"
     ) % [
+        Engine.physics_ticks_per_second,
         top.elapsed,
         top.rpm,
         top.tilt_degrees,
@@ -273,13 +311,22 @@ func _update_label() -> void:
         top.global_position.y,
         top.linear_speed,
         top.kinetic_energy_j,
+        top.ground_clearance_m,
+        top.rim_clearance_m,
         str(top.abnormal_state)
     ]
 
 
 func _export_csv() -> void:
+    # One file per tick rate, so 60/120/240 Hz runs
+    # can be compared side by side.
+    var path: String = (
+        "user://m02_rigidbody_%dhz.csv"
+        % Engine.physics_ticks_per_second
+    )
+
     var file := FileAccess.open(
-        "user://m02_rigidbody.csv",
+        path,
         FileAccess.WRITE
     )
 
@@ -299,7 +346,5 @@ func _export_csv() -> void:
 
     print(
         "Telemetry: ",
-        ProjectSettings.globalize_path(
-            "user://m02_rigidbody.csv"
-        )
+        ProjectSettings.globalize_path(path)
     )
