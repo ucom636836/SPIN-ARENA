@@ -516,3 +516,12 @@ Results and the comparison with Jolt: `../docs/M1.0_RESULTS.md`.
 - **`regression_metrics = false`** limits the regression check to
   PASS/FAIL. The B1-C cases use it, because on GodotPhysics3D their
   metrics differ from one process to the next.
+- **Analytic curved edge (M1.0-5).** With `edge_build = "analytic"` the
+  edge has no collision shapes; `DiagnosticTop._solve_edge` finds each
+  part's deepest point from the arc's equation and solves normal and
+  Coulomb friction impulses there (sequential impulses, speculative
+  approach limit, restitution only when touching). The engine solves the
+  floor after this callback, so a top leaning on the edge can still be
+  driven in; depth beyond 0.2 mm is removed by moving the top along the
+  normal, recorded as `max_edge_shift_mm`. B1-F01..03 repeat B1-C01..03
+  with it and pass on both engines (normal |cos| 1.000, repeat spread 0).

@@ -35,7 +35,7 @@ const SUMMARY_HEADER := (
     + "continuous_cd,max_floor_impact_speed,max_wall_impact_speed,"
     + "floor_pen_per_step_travel,wall_pen_per_step_travel,"
     + "edge_contact_time,max_edge_penetration_mm,max_edge_impact_speed,"
-    + "max_com_rise_mm,max_air_time,speculative_steps,notes")
+    + "max_com_rise_mm,max_air_time,speculative_steps,max_edge_shift_mm,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -418,6 +418,7 @@ func _evaluate_case() -> Dictionary:
     var com_rise := 0.0
     var air_time := 0.0
     var spec_steps := 0
+    var edge_shift := 0.0
     var step_s: float = 1.0 / test.physics_hz
     var m_drift := 0.0
     var e_drift := 0.0
@@ -478,6 +479,7 @@ func _evaluate_case() -> Dictionary:
             com_rise = maxf(com_rise, c.max_com_y - c.start_com_y)
         air_time = maxf(air_time, c.max_air_time)
         spec_steps = maxi(spec_steps, c.speculative_steps)
+        edge_shift = maxf(edge_shift, c.max_edge_shift)
         var wa: float = c.max_wall_impact_speed * step_s
         if wa > 0.0:
             wall_ratio = maxf(wall_ratio, c.max_wall_penetration / wa)
@@ -622,7 +624,7 @@ func _evaluate_case() -> Dictionary:
             test.mass_model, _sci(top.inertia.x), _sci(top.inertia.y),
             top.weight_y * 1000.0 if test.mass_model == "parts" else -1.0,
             str(test.continuous_cd), floor_speed, wall_speed, floor_ratio, wall_ratio,
-            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time, spec_steps],
+            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time, spec_steps, edge_shift * 1000.0],
     }
 
 
@@ -672,7 +674,7 @@ func _summary_line(r: Dictionary) -> String:
         + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
         + "%.5f,%.5f,%.6f,%.2f,%s,%s,%s,%.3f,"
         + "%s,%.4f,%.4f,%.3f,%.3f,"
-        + "%.4f,%.4f,%.4f,%.3f,%.4f,%d,%s") % (
+        + "%.4f,%.4f,%.4f,%.3f,%.4f,%d,%.4f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

@@ -31,6 +31,9 @@ static func build_edge(test: PhysicsTestCase, edge_body: StaticBody3D) -> void:
             child.free()
     if not test.edge_enabled:
         return
+    # Analytic: the top computes this contact itself (M1.0-5); no shapes.
+    if test.edge_build == "analytic":
+        return
     if test.edge_build == "mesh":
         var node := CollisionShape3D.new()
         node.shape = edge_mesh_shape(test)
@@ -168,6 +171,11 @@ static func reset(
     top.configure_mass(test.mass_model, test.com_height_m)
     top.continuous_cd = test.continuous_cd
     top.touch_tolerance = test.contact_touch_tolerance_m
+    top.edge_analytic = test.edge_enabled and test.edge_build == "analytic"
+    top.edge_x = test.edge_x_m
+    top.edge_r = test.edge_radius_m
+    top.edge_friction = minf(test.top_friction, test.edge_friction)
+    top.edge_bounce = clampf(test.top_bounce + test.edge_bounce, 0.0, 1.0)
 
     var bias: float = test.contact_bias
     if bias < 0.0:

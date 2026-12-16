@@ -68,6 +68,8 @@ var start_com_y: float = NAN
 var edge_contact_steps: int = 0
 # Steps with speculative (not touching) contacts, which are left out.
 var speculative_steps: int = 0
+# Analytic edge: largest position projection (DiagnosticTop._solve_edge).
+var max_edge_shift: float = 0.0
 var max_tensor_mismatch: float = 0.0
 var first_tip_contact: float = -1.0       # tip on the floor
 var fall_time: float = -1.0               # body on the floor
@@ -286,6 +288,7 @@ func record(s: Dictionary) -> void:
         start_com_y = s.com_y
     if pairs.tip_edge + pairs.body_edge > 0:
         edge_contact_steps += 1
+    max_edge_shift = maxf(max_edge_shift, float(s.get("edge_shift", 0.0)))
     if int(s.get("speculative_contacts", 0)) > 0:
         speculative_steps += 1
 

@@ -35,7 +35,9 @@ extends Resource
 @export var edge_z_step_m: float = 0.01
 # "mesh": one ConcavePolygonShape3D. "boxes": one thin BoxShape3D per
 # facet, 5 mm thick behind the surface, 0.7 m long in z.
-@export_enum("mesh", "boxes") var edge_build: String = "boxes"
+# analytic: no collision shapes; the top computes the contact from the
+# arc's equation (M1.0-5, DiagnosticTop._solve_edge).
+@export_enum("mesh", "boxes", "analytic") var edge_build: String = "boxes"
 @export var edge_friction: float = 0.4
 @export var edge_bounce: float = 0.0
 # A straight wall whose face is the plane x = wall_x_m, normal -x.
