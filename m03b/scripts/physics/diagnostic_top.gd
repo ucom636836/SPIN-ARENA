@@ -22,6 +22,14 @@ const SHAPE_TIP: int = 1
 var air_drag_coefficient: float = 0.000000000015
 var residual_contact_torque_nm: float = 0.0
 
+# GodotPhysics3D integrates d(omega)/dt = I^-1 * torque and keeps omega
+# fixed while it rotates the body, which drops the gyroscopic term of
+# Euler's equations: a torque-free top keeps omega fixed instead of
+# angular momentum (see test B0-02). When on, the torque-free rotation
+# is integrated exactly instead (see _hand_over_step). This completes
+# the equations of motion; it adds no torque and no damping.
+var gyroscopic_correction: bool = true
+
 # Project gravity; potential energy uses gravity * gravity_scale.
 var gravity: float = 9.8
 
@@ -36,6 +44,15 @@ var time_s: float = 0.0
 var _pending_launch: bool = false
 var _launch_transform: Transform3D = Transform3D.IDENTITY
 var _launch_angular: Vector3 = Vector3.ZERO
+# Orientation at the previous callback: the one the engine used for its
+# last velocity update.
+var _prev_basis: Basis = Basis.IDENTITY
+# With gyroscopic_correction: world angular momentum carried between
+# steps, the true angular velocity I^-1 L, and the angular velocity
+# handed to the engine for its attitude update.
+var _momentum: Vector3 = Vector3.ZERO
+var _true_omega: Vector3 = Vector3.ZERO
+var _given_omega: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -133,11 +150,18 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         _pending_launch = false
         state.transform = _launch_transform
         state.linear_velocity = Vector3.ZERO
-        state.angular_velocity = _launch_angular
+        var rot0: Basis = _launch_transform.basis.orthonormalized()
+        _true_omega = _launch_angular
+        _momentum = _world_tensor(rot0) * _launch_angular
+        _prev_basis = rot0
         active = true
         step_index = 0
         time_s = 0.0
-        _emit(state)
+        state.angular_velocity = _launch_angular
+        _given_omega = _launch_angular
+        _emit(state, _true_omega)
+        if _use_gyroscopic():
+            _hand_over_step(state, rot0)
         return
 
     if not active:
@@ -146,8 +170,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
     step_index += 1
     time_s += state.step
 
-    var axis: Vector3 = state.transform.basis.y.normalized()
-    var spin: float = state.angular_velocity.dot(axis)
+    var rot_now: Basis = state.transform.basis.orthonormalized()
+
+    if _use_gyroscopic():
+        # Whatever the engine added to the omega we handed it came from
+        # torques and contact impulses during the step: I(R_prev) * dw.
+        _momentum += _world_tensor(_prev_basis) * (
+            state.angular_velocity - _given_omega)
+        _true_omega = _world_inverse(rot_now) * _momentum
+    else:
+        _true_omega = state.angular_velocity
+    _prev_basis = rot_now
+
+    var axis: Vector3 = rot_now.y
+    var spin: float = _true_omega.dot(axis)
 
     # Axial drag. The spin axis is a principal axis, so its
     # moment of inertia is inertia.y.
@@ -159,7 +195,63 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         var limit: float = absf(spin) * inertia.y / state.step
         state.apply_torque(-signf(spin) * minf(torque, limit) * axis)
 
-    _emit(state)
+    _emit(state, _true_omega)
+
+    if _use_gyroscopic():
+        _hand_over_step(state, rot_now)
+
+
+# The closed form below needs an axisymmetric body (I_x == I_z).
+func _use_gyroscopic() -> bool:
+    return (gyroscopic_correction and inertia_valid
+        and absf(inertia.x - inertia.z) <= 0.000001 * inertia.x)
+
+
+func _world_tensor(rot: Basis) -> Basis:
+    return rot * Basis.from_scale(inertia) * rot.transposed()
+
+
+func _world_inverse(rot: Basis) -> Basis:
+    return rot * Basis.from_scale(Vector3.ONE / inertia) * rot.transposed()
+
+
+# Torque-free motion of an axisymmetric body is known exactly: with
+# angular momentum L and symmetry axis a, the body precesses about L at
+# |L| / I_x while it rolls about a at (1/I_y - 1/I_x) * (L . a). The
+# engine rotates the body by a single angular velocity per step, so we
+# hand it the one whose rotation equals those two composed over the
+# step. Attitude and L then stay exact without external torque; the
+# engine still adds gravity and contact impulses, which are folded back
+# into L at the next callback. Nothing is damped or stabilised.
+func _hand_over_step(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
+    var h: float = state.step
+    var l_len: float = _momentum.length()
+    if l_len < 1e-12:
+        _given_omega = Vector3.ZERO
+        state.angular_velocity = _given_omega
+        return
+
+    var axis: Vector3 = rot.y
+    var precession := Basis(_momentum / l_len, l_len / inertia.x * h)
+    var roll := Basis(axis,
+        (1.0 / inertia.y - 1.0 / inertia.x) * _momentum.dot(axis) * h)
+    var q: Quaternion = (precession * roll).get_rotation_quaternion()
+
+    var angle: float = q.get_angle()
+    if angle < 1e-12:
+        _given_omega = Vector3.ZERO
+        state.angular_velocity = _given_omega
+        return
+    var rot_axis: Vector3 = q.get_axis().normalized()
+
+    # A rotation only fixes the angle modulo a full turn; above one
+    # turn per step pick the multiple closest to the true spin, so the
+    # contact solver sees the real surface speed.
+    var expected: float = _true_omega.dot(rot_axis) * h
+    angle += TAU * roundf((expected - angle) / TAU)
+
+    _given_omega = rot_axis * (angle / h)
+    state.angular_velocity = _given_omega
 
 
 func rim_clearance(origin: Vector3, axis: Vector3) -> float:
@@ -169,13 +261,12 @@ func rim_clearance(origin: Vector3, axis: Vector3) -> float:
         - HEIGHT * 0.5 * up)
 
 
-func _emit(state: PhysicsDirectBodyState3D) -> void:
+func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
     if collector == null:
         return
 
     var rot: Basis = state.transform.basis.orthonormalized()
     var axis: Vector3 = rot.y
-    var omega: Vector3 = state.angular_velocity
     var spin: float = omega.dot(axis)
 
     # World inertia tensor from the principal moments.

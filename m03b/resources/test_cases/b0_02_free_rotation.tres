@@ -13,6 +13,7 @@ start_height_m = 0.035
 physics_hz = 120
 gravity_enabled = false
 floor_enabled = false
+gyroscopic_correction = true
 air_drag_coefficient = 0.0
 top_friction = 0.42
 top_bounce = 0.0

@@ -19,7 +19,7 @@ const SUMMARY_HEADER := (
     + "runs,stable_spin_duration,energy_rebound_j,energy_rebound_ratio,"
     + "max_penetration_mm,momentum_drift,energy_drift,repeat_rpm_diff,"
     + "initial_rpm,launch_rpm,top_friction,top_bounce,floor_friction,floor_bounce,"
-    + "effective_friction,effective_bounce,physics_hz,notes")
+    + "effective_friction,effective_bounce,physics_hz,gyroscopic_correction,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -356,7 +356,7 @@ func _evaluate_case() -> String:
 
     var n := float(runs.size())
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
-        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s") % [
+        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,%s") % [
         test.test_id, status, tilt_sum / n,
         fall_sum / fall_runs if fall_runs > 0 else -1.0,
         change_sum / n, runs.size(), spin_sum / n,
@@ -364,7 +364,7 @@ func _evaluate_case() -> String:
         runs[0].first_rpm, test.launch_rpm,
         test.top_friction, test.top_bounce, test.floor_friction, test.floor_bounce,
         PhysicsStateReset.effective_friction(test), PhysicsStateReset.effective_bounce(test),
-        test.physics_hz, CSVExporter.quote("; ".join(notes))]
+        test.physics_hz, str(test.gyroscopic_correction), CSVExporter.quote("; ".join(notes))]
 
 
 # Short scientific notation (GDScript % has no %e).

@@ -39,6 +39,7 @@ static func reset(
     Engine.max_physics_steps_per_frame = maxi(8, ceili(test.physics_hz / 15.0))
 
     top.air_drag_coefficient = test.air_drag_coefficient
+    top.gyroscopic_correction = test.gyroscopic_correction
     top.gravity_scale = 1.0 if test.gravity_enabled else 0.0
 
     var top_mat := PhysicsMaterial.new()

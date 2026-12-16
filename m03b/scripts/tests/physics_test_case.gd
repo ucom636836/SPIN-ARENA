@@ -23,6 +23,8 @@ extends Resource
 @export var gravity_enabled: bool = true
 @export var floor_enabled: bool = true
 @export var air_drag_coefficient: float = 0.000000000015
+# Integrate the gyroscopic term GodotPhysics3D leaves out.
+@export var gyroscopic_correction: bool = true
 
 @export_group("Materials")
 @export var top_friction: float = 0.42
