@@ -36,7 +36,8 @@ const SUMMARY_HEADER := (
     + "continuous_cd,max_floor_impact_speed,max_wall_impact_speed,"
     + "floor_pen_per_step_travel,wall_pen_per_step_travel,"
     + "edge_contact_time,max_edge_penetration_mm,max_edge_impact_speed,"
-    + "max_com_rise_mm,max_air_time,speculative_steps,max_edge_shift_mm,notes")
+    + "max_com_rise_mm,max_air_time,speculative_steps,max_edge_shift_mm,"
+    + "oscillation_period_s,period_theory_s,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -549,6 +550,33 @@ func _evaluate_case() -> Dictionary:
             else:
                 notes.append("run %d precession not measurable" % c.run_index)
 
+    # M1.1 dish oscillation against the bead-on-a-sphere period.
+    var period := -1.0
+    var period_theory := -1.0
+    if test.arena_enabled and test.arena_dish_radius_m > 0.0 and test.gravity_enabled \
+            and PhysicsStateReset.effective_friction(test) <= 0.0:
+        period_theory = TAU * sqrt((test.arena_dish_radius_m - DiagnosticTop.TIP_RADIUS)
+            / top.gravity)
+    var period_n := 0
+    var period_sum := 0.0
+    for c in runs:
+        var pc: float = c.oscillation_period()
+        if pc > 0.0:
+            period_sum += pc
+            period_n += 1
+    if period_n > 0:
+        period = period_sum / period_n
+    if test.max_period_error_ratio >= 0.0:
+        if period <= 0.0 or period_theory <= 0.0:
+            notes.append("dish oscillation period not measurable")
+        elif absf(period - period_theory) / period_theory > test.max_period_error_ratio:
+            notes.append("dish period %.4f s vs theory %.4f s (error %.4f, limit %.4f)" % [
+                period, period_theory, absf(period - period_theory) / period_theory,
+                test.max_period_error_ratio])
+        else:
+            info.append("dish period %.4f s vs theory %.4f s (error %.5f)" % [
+                period, period_theory, absf(period - period_theory) / period_theory])
+
     # Repeatability: largest RPM gap to run 1 at the same step.
     var repeat_diff := 0.0
     var base := runs[0].rpm_series
@@ -568,11 +596,11 @@ func _evaluate_case() -> Dictionary:
     elif test.max_energy_rebound_ratio >= 0.0 and rebound_ratio > test.max_energy_rebound_ratio:
         info.append("energy rise %s of launch energy within one free-fall step (%s J)" % [
             _sci(rebound_ratio), _sci(step_dip)])
-    if test.floor_enabled and test.max_penetration_m >= 0.0 and floor_excess > test.max_penetration_m:
+    if (test.floor_enabled or test.arena_enabled) and test.max_penetration_m >= 0.0 and floor_excess > test.max_penetration_m:
         notes.append("penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
             (floor_excess + floor_allow) * 1000.0, test.max_penetration_m * 1000.0,
             floor_allow * 1000.0])
-    elif test.floor_enabled and floor_allow > 0.0 and penetration > test.max_penetration_m:
+    elif (test.floor_enabled or test.arena_enabled) and floor_allow > 0.0 and penetration > test.max_penetration_m:
         info.append("penetration %.3f mm within one step at impact speed (%.3f mm)" % [
             penetration * 1000.0, floor_allow * 1000.0])
     if runs.size() > 1 and test.max_repeat_rpm_diff >= 0.0 and repeat_diff > test.max_repeat_rpm_diff:
@@ -602,8 +630,8 @@ func _evaluate_case() -> Dictionary:
     elif prec_error >= 0.0:
         info.append("precession %.4f rad/s vs theory %.4f (error %.5f)" % [
             prec_rate, prec_theory, prec_error])
-    if test.edge_enabled:
-        if edge_time <= 0.0:
+    if test.edge_enabled or test.arena_enabled:
+        if test.edge_enabled and edge_time <= 0.0:
             notes.append("top never reached the edge")
         if test.max_penetration_m >= 0.0 and edge_excess > test.max_penetration_m:
             notes.append("edge penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
@@ -646,7 +674,8 @@ func _evaluate_case() -> Dictionary:
             test.mass_model, _sci(top.inertia.x), _sci(top.inertia.y),
             top.weight_y * 1000.0 if test.mass_model == "parts" else -1.0,
             str(test.continuous_cd), floor_speed, wall_speed, floor_ratio, wall_ratio,
-            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time, spec_steps, edge_shift * 1000.0],
+            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time, spec_steps, edge_shift * 1000.0,
+            period, period_theory],
     }
 
 
@@ -696,7 +725,7 @@ func _summary_line(r: Dictionary) -> String:
         + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
         + "%.5f,%.5f,%.6f,%.2f,%s,%s,%s,%.3f,"
         + "%s,%.4f,%.4f,%.3f,%.3f,"
-        + "%.4f,%.4f,%.4f,%.3f,%.4f,%d,%.4f,%s") % (
+        + "%.4f,%.4f,%.4f,%.3f,%.4f,%d,%.4f,%.5f,%.5f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

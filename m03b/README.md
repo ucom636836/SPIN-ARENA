@@ -546,3 +546,27 @@ and data: `../docs/M1.0_RESULTS.md`, section 8.
   3 % low, more at higher spin; the limit is 2.5 %.
 - **Energy rise** counts only if both the raw and the penetration-corrected
   energy rise; **restitution** is judged on each run's first wall impact.
+
+## M1.1 (round arena, analytic contact)
+
+Details and data: `../docs/M1.1_RESULTS.md`.
+
+- **`ArenaProfile`** (`scripts/physics/arena_profile.gd`): a bowl given by
+  a profile revolved about the y axis, floor (flat or a spherical dish of
+  `arena_dish_radius_m`), a fillet of `arena_fillet_m` and a vertical wall
+  at `arena_radius_m`. With `arena_enabled` (and `floor_enabled` off) every
+  contact with the arena is computed from it in `DiagnosticTop._solve_edge`.
+  Contacts are tagged `floor` (floor piece: floor friction and bounce) or
+  `edge` (fillet and wall: edge friction and bounce).
+- **Contact solver fixes** (also used by the straight analytic edge):
+  targets include this step's gravity, which the engine adds after the
+  callback; contact velocities use the angular velocity the engine turns
+  the top with (`_step_omega`), not the instantaneous one; any gap above
+  1 um may close in one step and no more. The arena projects out depth
+  beyond 1 um (`ARENA_SLOP`), the straight edge beyond 0.2 mm.
+- **`launch_offset_m`** (x, z) starts the top off the centre, on the floor.
+- **`max_period_error_ratio`**: in a frictionless dish the oscillation
+  period (from turning points of the horizontal velocity along the
+  offset) is checked against 2 pi sqrt((R_dish - tip radius) / g), the
+  fast-spin limit.
+- Cases `A1-01` to `A1-08`.

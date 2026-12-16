@@ -123,6 +123,10 @@ var _prev_pairs := {}   # "tip_floor" etc. -> contact count in the previous step
 var _rim_below: bool = false
 var _airborne: bool = false
 var _wall_v_before: float = 0.0
+# M1.1 dish oscillation: times the horizontal velocity along the launch
+# offset changes sign (turning points), after the landing.
+var _osc_times: Array[float] = []
+var _osc_prev: float = 0.0
 
 
 func begin(case_data: PhysicsTestCase, run: int) -> void:
@@ -145,6 +149,7 @@ func record(s: Dictionary) -> void:
         "tip_edge": 0, "body_edge": 0}
     var edge_lift: float = 0.0
     var first_of := {}
+    var arena: ArenaProfile = ArenaProfile.from_test(test) if test.arena_enabled else null
     for c in s.contacts:
         var pair: String = c.part + "_" + c.other
         pairs[pair] = pairs.get(pair, 0) + 1
@@ -153,10 +158,21 @@ func record(s: Dictionary) -> void:
         var expected: Vector3 = FLOOR_NORMAL
         if c.other == "wall":
             expected = WALL_NORMAL
-        elif c.other == "edge":
+        elif c.other == "edge" and arena == null:
             expected = PhysicsStateReset.edge_normal(test, c.position)
         var n: Vector3 = c.normal
-        if c.other == "edge":
+        if arena != null and (c.other == "floor" or c.other == "edge"):
+            # M1.1: every arena contact is analytic. Same depth and lift
+            # as the edge below, from the arena's own surface.
+            var hit: Dictionary = arena.surface(c.position)
+            expected = hit.normal
+            var depth: float = maxf(0.0, hit.depth)
+            if c.other == "edge":
+                max_edge_penetration = maxf(max_edge_penetration, depth)
+            else:
+                max_penetration = maxf(max_penetration, depth)
+            edge_lift = maxf(edge_lift, depth * maxf(0.0, n.normalized().y))
+        elif c.other == "edge":
             # Depth of the top's contact point behind the analytic surface;
             # lifting the top out along n raises the centre of mass by
             # depth * n.y.
@@ -179,9 +195,9 @@ func record(s: Dictionary) -> void:
     # during a fall, before any contact exists, is not corrected: its
     # kinetic energy still holds the whole fall.
     var lift: float = 0.0
-    if pairs.tip_floor > 0:
+    if pairs.tip_floor > 0 and arena == null:
         lift = maxf(lift, -s.tip_clearance)
-    if pairs.body_floor > 0:
+    if pairs.body_floor > 0 and arena == null:
         lift = maxf(lift, -s.rim_clearance)
     lift = maxf(lift, edge_lift)
     var e: float = e_raw + s.weight * lift
@@ -320,12 +336,24 @@ func record(s: Dictionary) -> void:
                 "", "", "", "%.7f" % s.rim_clearance, e)
         _rim_below = below
 
+    if test.arena_enabled and test.launch_offset_m.length() > 0.0 \
+            and first_tip_contact >= 0.0 and t > first_tip_contact + 0.05:
+        var dir := Vector3(test.launch_offset_m.x, 0.0, test.launch_offset_m.y).normalized()
+        var vx: float = lin_vel.dot(dir)
+        if _osc_prev != 0.0 and signf(vx) != signf(_osc_prev) and vx != 0.0:
+            # Linear interpolation between the two samples.
+            var h: float = 1.0 / Engine.physics_ticks_per_second
+            _osc_times.append(t - h * vx / (vx - _osc_prev))
+        _osc_prev = vx
+
     var finite: bool = (is_finite(e) and is_finite(s.tilt)
         and is_finite(momentum.length()))
+    var arena_depth: float = float(s.get("arena_depth", NAN))
     anomaly = (not finite
         or lin_vel.length() > 20.0
         or omega.length() > 2000.0
-        or (test.floor_enabled and s.origin_y < -0.02))
+        or (test.floor_enabled and s.origin_y < -0.02)
+        or (test.arena_enabled and is_finite(arena_depth) and arena_depth > 0.02))
     if anomaly:
         _event(s, "abnormal", "", "", "", "", "", e)
 
@@ -379,6 +407,15 @@ static func _vec(v: Vector3) -> String:
 # Least-squares slope of the unwrapped azimuth. Compared with
 # PrecessionReference.mean_rate (exact equations with the landing nutation),
 # which replaced the steady-precession root in M1.0-6.
+# Mean period of the dish oscillation from successive turning points
+# (two per period); -1 with fewer than three.
+func oscillation_period() -> float:
+    var n: int = _osc_times.size()
+    if n < 3:
+        return -1.0
+    return 2.0 * (_osc_times[n - 1] - _osc_times[0]) / float(n - 1)
+
+
 func precession_rate() -> float:
     if precession_time <= 0.0 or _ls_n < 3:
         return -1.0

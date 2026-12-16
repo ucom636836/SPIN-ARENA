@@ -142,9 +142,11 @@ static func effective_wall_bounce(test: PhysicsTestCase) -> float:
 
 
 static func start_transform(test: PhysicsTestCase) -> Transform3D:
+    var o := Vector3(test.launch_offset_m.x, test.start_height_m, test.launch_offset_m.y)
+    if test.arena_enabled:
+        o.y += ArenaProfile.from_test(test).floor_height(test.launch_offset_m.length())
     return Transform3D(
-        Basis(Vector3.RIGHT, deg_to_rad(test.launch_tilt_deg)),
-        Vector3(0.0, test.start_height_m, 0.0))
+        Basis(Vector3.RIGHT, deg_to_rad(test.launch_tilt_deg)), o)
 
 
 static func initial_angular_velocity(test: PhysicsTestCase) -> Vector3:
@@ -176,6 +178,9 @@ static func reset(
     top.edge_r = test.edge_radius_m
     top.edge_friction = minf(test.top_friction, test.edge_friction)
     top.edge_bounce = clampf(test.top_bounce + test.edge_bounce, 0.0, 1.0)
+    top.arena = ArenaProfile.from_test(test) if test.arena_enabled else null
+    top.arena_floor_friction = effective_friction(test)
+    top.arena_floor_bounce = effective_bounce(test)
 
     var bias: float = test.contact_bias
     if bias < 0.0:

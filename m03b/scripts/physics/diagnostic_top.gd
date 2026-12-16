@@ -86,8 +86,14 @@ const EDGE_ITERATIONS: int = 8
 const EDGE_BOUNCE_THRESHOLD: float = 0.001
 # Depth left in place, as the engines' allowed penetration (0.2 mm).
 const EDGE_SLOP: float = 0.0002
+# The round arena has no engine contact driving the top in, only the
+# step's finite rotation (second order: a rolling tip sinks a little each
+# step and target 0 never lifts it back). Remove nearly all of it.
+const ARENA_SLOP: float = 0.000001
 # Start directions across the arc's quarter for the deepest-point search.
 const EDGE_SEARCH_STARTS: int = 7
+# Gap below which a part counts as on the surface for restitution.
+const CONTACT_GAP: float = 0.000001
 var edge_analytic: bool = false
 var edge_x: float = 0.06
 var edge_r: float = 0.03
@@ -96,6 +102,13 @@ var edge_bounce: float = 0.0
 var _edge_contacts: Array[Dictionary] = []
 # Largest projection in a run: how far the engine drove the top into the edge.
 var edge_max_shift: float = 0.0
+# M1.1 round arena (ArenaProfile), set by PhysicsStateReset; replaces the
+# engine's floor. Friction and bounce per piece: "floor" and "edge".
+var arena: ArenaProfile = null
+var arena_floor_friction: float = 0.0
+var arena_floor_bounce: float = 0.0
+# Deepest part behind the arena surface after this step's projection.
+var arena_depth: float = 0.0
 var bias_energy_step_j: float = 0.0
 
 
@@ -275,6 +288,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         bias_energy_step_j = 0.0
         _edge_contacts = []
         edge_max_shift = 0.0
+        arena_depth = 0.0
         _emit(state, _true_omega)
         if _use_gyroscopic():
             _hand_over_step(state, rot0)
@@ -314,7 +328,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
     _prev_basis = rot_now
 
     _edge_contacts = []
-    if edge_analytic:
+    if edge_analytic or arena != null:
         _solve_edge(state, rot_now)
 
     var axis: Vector3 = rot_now.y
@@ -334,6 +348,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
     if _use_gyroscopic():
         _hand_over_step(state, rot_now)
+
+
+func _gravity_vector() -> Vector3:
+    return Vector3.DOWN * gravity * gravity_scale
 
 
 # Length of the engine's physics step. state.step can still hold the
@@ -366,34 +384,35 @@ func _world_inverse(rot: Basis) -> Basis:
 # engine still adds gravity and contact impulses, which are folded back
 # into L at the next callback. Nothing is damped or stabilised.
 func _hand_over_step(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
+    _given_omega = _step_omega(rot, _momentum)
+    state.angular_velocity = _given_omega
+
+
+# The angular velocity whose rotation over one step equals the exact
+# torque-free motion with angular momentum l from attitude rot.
+func _step_omega(rot: Basis, l: Vector3) -> Vector3:
     var h: float = _step_seconds()
-    var l_len: float = _momentum.length()
+    var l_len: float = l.length()
     if l_len < 1e-12:
-        _given_omega = Vector3.ZERO
-        state.angular_velocity = _given_omega
-        return
+        return Vector3.ZERO
 
     var axis: Vector3 = rot.y
-    var precession := Basis(_momentum / l_len, l_len / inertia.x * h)
+    var precession := Basis(l / l_len, l_len / inertia.x * h)
     var roll := Basis(axis,
-        (1.0 / inertia.y - 1.0 / inertia.x) * _momentum.dot(axis) * h)
+        (1.0 / inertia.y - 1.0 / inertia.x) * l.dot(axis) * h)
     var q: Quaternion = (precession * roll).get_rotation_quaternion()
 
     var angle: float = q.get_angle()
     if angle < 1e-12:
-        _given_omega = Vector3.ZERO
-        state.angular_velocity = _given_omega
-        return
+        return Vector3.ZERO
     var rot_axis: Vector3 = q.get_axis().normalized()
 
     # A rotation only fixes the angle modulo a full turn; above one
     # turn per step pick the multiple closest to the true spin, so the
     # contact solver sees the real surface speed.
-    var expected: float = _true_omega.dot(rot_axis) * h
+    var expected: float = (_world_inverse(rot) * l).dot(rot_axis) * h
     angle += TAU * roundf((expected - angle) / TAU)
-
-    _given_omega = rot_axis * (angle / h)
-    state.angular_velocity = _given_omega
+    return rot_axis * (angle / h)
 
 
 # M1.0-5: contact with the curved edge from its equation, not from
@@ -419,7 +438,12 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     var com: Vector3 = origin + rot * center_of_mass
     var inv_i: Basis = _world_inverse(rot)
     var v: Vector3 = state.linear_velocity
-    var w: Vector3 = _true_omega
+    # Contact velocities use the angular velocity the engine will turn the
+    # top with this step (_step_omega), not the instantaneous one: they
+    # differ by O(h), and a tip held still under the instantaneous one
+    # slips under the other (M1.1: 960 Hz tilt 8.2 deg vs 5.9 converged).
+    var gyro: bool = _use_gyroscopic()
+    var w: Vector3 = _step_omega(rot, _momentum) if gyro else _true_omega
     var dl := Vector3.ZERO
 
     var parts: Array = [
@@ -432,9 +456,19 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
 
     var rows: Array[Dictionary] = []
     for p in parts:
-        var hit: Dictionary = _edge_deepest(p[1], axis, p[2], p[3], p[4])
+        var hit: Dictionary
+        if arena != null:
+            hit = _arena_deepest(p[1], axis, p[2], p[3], p[4])
+        else:
+            hit = _edge_deepest(p[1], axis, p[2], p[3], p[4])
         if hit.is_empty():
             continue
+        var piece: String = hit.get("piece", "edge")
+        var mu: float = edge_friction
+        var bounce: float = edge_bounce
+        if piece == "floor":
+            mu = arena_floor_friction
+            bounce = arena_floor_bounce
         # Every part is a candidate, however far: the approach limit only
         # acts on a part that would reach the surface within this step.
         var sep: float = -float(hit.depth)
@@ -443,14 +477,21 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         var vp: Vector3 = v + w.cross(r)
         var vn: float = vp.dot(n)
         var target: float = 0.0
-        if sep > touch_tolerance:
+        # Any gap left may close in this step and no more, so a resting
+        # part settles on the surface itself, not anywhere within the
+        # reporting band touch_tolerance (M1.1: a tip hovering up to
+        # 0.1 mm moved m g 0.1 mm of potential energy with no work done).
+        if sep > CONTACT_GAP:
             target = -sep / h
         elif vn < -EDGE_BOUNCE_THRESHOLD:
-            target = -edge_bounce * vn
+            target = -bounce * vn
+        # The engine adds this step's gravity after the callback, so the
+        # velocity it moves the top with is v + g h: aim for that one.
+        target -= _gravity_vector().dot(n) * h
         var kn: float = 1.0 / MASS + n.dot((inv_i * r.cross(n)).cross(r))
         rows.append({"part": p[0], "point": hit.point, "depth": hit.depth,
             "n": n, "r": r, "sep": sep, "target": target, "kn": kn,
-            "v0": vp, "jn": 0.0, "jt": Vector3.ZERO})
+            "v0": vp, "jn": 0.0, "jt": Vector3.ZERO, "piece": piece, "mu": mu})
     if rows.is_empty():
         return
 
@@ -463,10 +504,10 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             var j: Vector3 = n * (jn - c.jn)
             c.jn = jn
             v += j / MASS
-            w += inv_i * r.cross(j)
             dl += r.cross(j)
+            w = _step_omega(rot, _momentum + dl) if gyro else w + inv_i * r.cross(j)
 
-            if edge_friction <= 0.0:
+            if c.mu <= 0.0:
                 continue
             var vp: Vector3 = v + w.cross(r)
             var vt: Vector3 = vp - n * vp.dot(n)
@@ -476,17 +517,17 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             var t: Vector3 = vt / vt_len
             var kt: float = 1.0 / MASS + t.dot((inv_i * r.cross(t)).cross(r))
             var jt: Vector3 = c.jt - t * (vt_len / kt)
-            var limit: float = edge_friction * c.jn
+            var limit: float = c.mu * c.jn
             if jt.length() > limit:
                 jt = jt.normalized() * limit if jt.length() > 0.0 else Vector3.ZERO
             j = jt - c.jt
             c.jt = jt
             v += j / MASS
-            w += inv_i * r.cross(j)
             dl += r.cross(j)
+            w = _step_omega(rot, _momentum + dl) if gyro else w + inv_i * r.cross(j)
 
     state.linear_velocity = v
-    if _use_gyroscopic():
+    if gyro:
         _momentum += dl
         _true_omega = inv_i * _momentum
     else:
@@ -494,23 +535,27 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         state.angular_velocity = w
 
     var shift := Vector3.ZERO
+    var slop: float = ARENA_SLOP if arena != null else EDGE_SLOP
     for c in rows:
         var depth: float = c.depth - shift.dot(c.n)
-        if depth > EDGE_SLOP:
-            shift += c.n * (depth - EDGE_SLOP)
+        if depth > slop:
+            shift += c.n * (depth - slop)
     if shift != Vector3.ZERO:
         var xf: Transform3D = state.transform
         xf.origin += shift
         state.transform = xf
         edge_max_shift = maxf(edge_max_shift, shift.length())
 
+    arena_depth = -INF
+    for c in rows:
+        arena_depth = maxf(arena_depth, c.depth - shift.dot(c.n))
     for c in rows:
         if c.sep > touch_tolerance and c.jn <= 0.0:
             continue
         var depth: float = c.depth - shift.dot(c.n)
         _edge_contacts.append({
             "part": c.part,
-            "other": "edge",
+            "other": c.piece,
             "position": c.point + shift,
             "collider_position": c.point + shift + c.n * depth,
             "normal": c.n,
@@ -518,6 +563,42 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             "separation": c.sep,
             "impulse": c.n * c.jn + c.jt,
         })
+
+
+# M1.1: point of a convex part furthest behind the arena surface, with
+# depth, inward normal and piece (ArenaProfile.surface). A sphere's is
+# exact from its centre (the arena's curvature radii are far larger than
+# the tip's). For a disc, iterate "support along the outward normal at the
+# support point" from several starts in the vertical plane through the
+# disc's centre (straight down to straight out) and keep the deepest.
+func _arena_deepest(center: Vector3, axis: Vector3, radius: float,
+        half_h: float, sphere: bool) -> Dictionary:
+    if sphere:
+        var c: Dictionary = arena.surface(center)
+        c.depth = float(c.depth) + radius
+        c.point = center - c.normal * radius
+        return c
+    var out_dir := Vector3(center.x, 0.0, center.z)
+    out_dir = out_dir.normalized() if out_dir.length() > 1e-9 else Vector3.RIGHT
+    var starts: Array[Vector3] = []
+    for k in EDGE_SEARCH_STARTS:
+        var phi: float = PI * 0.5 * float(k) / (EDGE_SEARCH_STARTS - 1)
+        starts.append(out_dir * sin(phi) + Vector3.DOWN * cos(phi))
+    var best := {}
+    for u0 in starts:
+        var u: Vector3 = u0
+        var s: Vector3 = _support(center, axis, radius, half_h, sphere, u)
+        var hit: Dictionary = arena.surface(s)
+        for k in 8:
+            var nu: Vector3 = -hit.normal
+            if nu.distance_to(u) < 1e-10:
+                break
+            u = nu
+            s = _support(center, axis, radius, half_h, sphere, u)
+            hit = arena.surface(s)
+        if best.is_empty() or hit.depth > best.depth:
+            best = hit
+    return best
 
 
 # Point of a convex part furthest behind the curved edge: depth (> 0 when
@@ -673,6 +754,7 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
     collector.record({
         "speculative_contacts": speculative,
         "edge_shift": edge_max_shift,
+        "arena_depth": arena_depth if arena != null else NAN,
         "step": step_index,
         "time": time_s,
         "rpm_signed": spin * 60.0 / TAU,

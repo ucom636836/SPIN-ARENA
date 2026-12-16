@@ -41,6 +41,18 @@ extends Resource
 @export var edge_friction: float = 0.4
 @export var edge_bounce: float = 0.0
 # A straight wall whose face is the plane x = wall_x_m, normal -x.
+# M1.1 round arena from its equation (ArenaProfile): floor (flat, or a
+# spherical dish of arena_dish_radius_m), a fillet of arena_fillet_m and a
+# vertical wall at arena_radius_m from the centre. Replaces the engine's
+# floor: set floor_enabled = false. The floor piece uses floor_friction and
+# floor_bounce, fillet and wall use edge_friction and edge_bounce.
+@export var arena_enabled: bool = false
+@export var arena_radius_m: float = 0.15
+@export var arena_fillet_m: float = 0.03
+@export var arena_dish_radius_m: float = 0.0
+# Launch point (x, z) from the arena's centre; the top starts
+# start_height_m above the floor there.
+@export var launch_offset_m: Vector2 = Vector2.ZERO
 @export var wall_enabled: bool = false
 @export var wall_x_m: float = 0.08
 @export var wall_friction: float = 1.0
@@ -124,6 +136,10 @@ extends Resource
 # l = centre of mass to the centre of the round tip. Negative = off.
 @export var max_precession_error_ratio: float = -1.0
 @export var precession_from_s: float = 2.0
+# M1.1: in a frictionless dish the tip slides like a bead on a sphere of
+# radius arena_dish_radius_m - tip radius: small oscillations about the
+# centre have period 2 pi sqrt(R / g). -1 skips the check.
+@export var max_period_error_ratio: float = -1.0
 
 @export_group("Convergence")
 # Compare with another case in the same suite (usually the same setup
@@ -154,6 +170,13 @@ func validate() -> PackedStringArray:
         if wy < span.x or wy > span.y:
             problems.append("com_height_m %.4f needs the weight disc at %.4f m, outside [%.4f, %.4f]"
                 % [com_height_m, wy, span.x, span.y])
+    if arena_enabled:
+        if floor_enabled or edge_enabled:
+            problems.append("arena_enabled needs floor_enabled and edge_enabled off")
+        if arena_fillet_m <= 0.0 or arena_radius_m <= arena_fillet_m:
+            problems.append("arena needs 0 < arena_fillet_m < arena_radius_m")
+        if arena_dish_radius_m > 0.0 and arena_dish_radius_m <= arena_radius_m:
+            problems.append("arena_dish_radius_m must be 0 (flat) or > arena_radius_m")
     if edge_enabled and (edge_radius_m <= 0.0 or edge_segments < 4):
         problems.append("edge_radius_m must be > 0 and edge_segments >= 4")
     for v in [top_friction, top_bounce, floor_friction, floor_bounce,
