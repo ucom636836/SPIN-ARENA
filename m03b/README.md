@@ -49,7 +49,7 @@ A negative limit in a case means "not checked".
 
 | Check | Field |
 |---|---|
-| Total energy never rises above its earlier minimum (fraction of launch energy) | `max_energy_rebound_ratio` |
+| Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy) | `max_energy_rebound_ratio` |
 | Deepest tip or rim penetration | `max_penetration_m` |
 | Largest RPM gap between repeats at the same step | `max_repeat_rpm_diff` |
 | Angular momentum drift, torque-free cases only | `max_momentum_drift_ratio` |
@@ -132,6 +132,21 @@ Splitting the largest rise into its parts (run 1 of each case):
   ruled out: `attitude_residual_rad` (rotation not explained by the angular
   velocity) stays below 1e-9 rad in B0-01 and B0-C240, and setting
   `contact_bias` to 0 left the 960 Hz run unchanged.
+
+So the energy checks now use a **penetration-corrected total**
+(`total_mechanical_corrected_j`): for each part the engine reports in
+contact with the floor, potential energy is counted as if that part sat on
+the floor. A part that merely overshot into the floor during a fall, before
+any contact exists, is not corrected, because its kinetic energy still
+holds the whole fall (correcting it flagged the 960 Hz landing step). The
+raw total stays in the CSV and the raw rebound in `runs_summary.csv`.
+
+| Rate | Raw rebound | Corrected rebound |
+|---|---|---|
+| 120 Hz | 1.6e-4 J | 1.7e-4 J (real step-size error) |
+| 240 Hz | 5.3e-7 J | 4.8e-7 J |
+| 480 Hz | 1.6e-6 J | 6.7e-8 J |
+| 960 Hz | 1.9e-5 J | 6.3e-8 J |
 
 Diagnostics added for this, per step: `attitude_residual_rad` and
 `bias_energy_step_j` (energy change that unexplained rotation causes at

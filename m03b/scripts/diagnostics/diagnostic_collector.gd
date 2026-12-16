@@ -10,7 +10,7 @@ const STEP_HEADER := (
     + "linear_speed,angular_speed,omega_axial,omega_transverse,"
     + "angular_momentum_x,angular_momentum_y,angular_momentum_z,"
     + "kinetic_energy,kinetic_linear_j,kinetic_rotational_j,"
-    + "potential_j,total_mechanical_j,"
+    + "potential_j,total_mechanical_j,total_mechanical_corrected_j,"
     + "contact_count,tip_contacts,body_contacts,"
     + "tip_clearance_m,rim_clearance_m,vertical_velocity,"
     + "tensor_mismatch,attitude_residual_rad,bias_energy_step_j,abnormal")
@@ -34,6 +34,11 @@ var last_tilt: float = 0.0
 var anomaly: bool = false
 
 # Run metrics.
+# Energy checks use the penetration-corrected total (see record()); the
+# raw rebound is kept for reference.
+var raw_energy_rebound: float = 0.0
+var _raw_e_min: float = INF
+
 var first_rpm: float = -1.0
 var e0: float = 0.0
 var e_end: float = 0.0
@@ -67,7 +72,22 @@ func begin(case_data: PhysicsTestCase, run: int) -> void:
 
 func record(s: Dictionary) -> void:
     var t: float = s.time
-    var e: float = s.e_total
+    var e_raw: float = s.e_total
+    # The contact solver lets a resting contact sink up to its allowed
+    # penetration and the depth wanders inside that band, which moves
+    # potential energy without any work being done. For parts the engine
+    # reports in contact, count potential energy as if that part sat on
+    # the floor. A part that only overshot into the floor during a fall,
+    # before any contact exists, is not corrected: its kinetic energy
+    # still holds the whole fall.
+    var lift: float = 0.0
+    if test.floor_enabled:
+        for c in s.contacts:
+            var depth: float = -(s.tip_clearance if c.part == "tip" else s.rim_clearance)
+            lift = maxf(lift, depth)
+    var e: float = e_raw + s.weight * lift
+    _raw_e_min = minf(_raw_e_min, e_raw)
+    raw_energy_rebound = maxf(raw_energy_rebound, e_raw - _raw_e_min)
     var omega: Vector3 = s.omega
     var momentum: Vector3 = s.momentum
     var lin_vel: Vector3 = s.linear_velocity
@@ -150,7 +170,7 @@ func record(s: Dictionary) -> void:
         + "%.6f,%.6f,%.6f,%.6f,"
         + "%.9f,%.9f,%.9f,"
         + "%.9f,%.9f,%.9f,"
-        + "%.9f,%.9f,"
+        + "%.9f,%.9f,%.9f,"
         + "%d,%d,%d,"
         + "%.7f,%.7f,%.6f,"
         + "%.6f,%.9f,%.12f,%d") % [
@@ -158,7 +178,7 @@ func record(s: Dictionary) -> void:
             lin_vel.length(), omega.length(), s.omega_axial, s.omega_transverse,
             momentum.x, momentum.y, momentum.z,
             s.e_lin + s.e_rot, s.e_lin, s.e_rot,
-            s.e_pot, e,
+            s.e_pot, e_raw, e,
             s.contacts.size(), parts.tip, parts.body,
             s.tip_clearance, s.rim_clearance, lin_vel.y,
             s.tensor_mismatch, s.attitude_residual, s.bias_energy, int(anomaly)])

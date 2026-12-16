@@ -25,7 +25,8 @@ const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
     + "max_tilt,fall_time,stable_spin_duration,energy_start,energy_end,"
     + "energy_rebound_j,max_penetration_mm,momentum_drift,energy_drift,"
-    + "collisions,max_tensor_mismatch,max_attitude_residual_rad,bias_energy_sum_j")
+    + "collisions,max_tensor_mismatch,max_attitude_residual_rad,bias_energy_sum_j,"
+    + "raw_energy_rebound_j")
 
 var cases: Array[PhysicsTestCase] = []
 var case_index: int = 0
@@ -277,12 +278,12 @@ func _finish() -> void:
 # ========================================
 
 func _run_line(c: DiagnosticCollector, reason: String) -> String:
-    return "%s,%d,%s,%.6f,%d,%.4f,%.4f,%.4f,%.6f,%.6f,%.9f,%.9f,%.9f,%.4f,%.9f,%.9f,%d,%.9f,%.9f,%.12f" % [
+    return "%s,%d,%s,%.6f,%d,%.4f,%.4f,%.4f,%.6f,%.6f,%.9f,%.9f,%.9f,%.4f,%.9f,%.9f,%d,%.9f,%.9f,%.12f,%.9f" % [
         c.test.test_id, c.run_index, reason, c.last_time, c.rpm_series.size(),
         c.first_rpm, c.last_rpm, c.max_tilt, c.fall_time, c.stable_spin_duration(),
         c.e0, c.e_end, c.energy_rebound, c.max_penetration * 1000.0,
         c.momentum_drift, c.energy_drift, c.collision_count, c.max_tensor_mismatch,
-        c.max_attitude_residual, c.bias_energy_sum]
+        c.max_attitude_residual, c.bias_energy_sum, c.raw_energy_rebound]
 
 
 func _evaluate_case() -> Dictionary:

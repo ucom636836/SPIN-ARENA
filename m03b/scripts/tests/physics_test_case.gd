@@ -44,7 +44,8 @@ extends Resource
 @export_group("Pass criteria")
 # Largest rise of total mechanical energy above its lowest earlier
 # value, as a fraction of the launch energy. Without external work
-# energy can only fall.
+# energy can only fall. Uses the penetration-corrected total: potential
+# energy counted as if the lowest point sat on the floor.
 @export var max_energy_rebound_ratio: float = 0.0001
 @export var max_penetration_m: float = 0.001
 # Largest RPM difference between repeats at the same step.

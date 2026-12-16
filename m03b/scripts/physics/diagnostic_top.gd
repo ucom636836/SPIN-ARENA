@@ -341,6 +341,7 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
         "e_lin": e_lin,
         "e_rot": e_rot,
         "e_pot": e_pot,
+        "weight": MASS * gravity * gravity_scale,
         "e_total": e_lin + e_rot + e_pot,
         "tilt": rad_to_deg(acos(clampf(axis.dot(Vector3.UP), -1.0, 1.0))),
         "contacts": contacts,
