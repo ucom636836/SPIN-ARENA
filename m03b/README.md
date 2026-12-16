@@ -80,7 +80,7 @@ A negative limit in a case means "not checked".
 
 | Check | Field |
 |---|---|
-| Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy, plus one free-fall step ½·m·(g·h)²) | `max_energy_rebound_ratio` |
+| Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy, plus one free-fall step ½·m·(g·Δt)², Δt = the physics step) | `max_energy_rebound_ratio` |
 | Deepest tip or rim penetration, beyond one step of travel at the fastest floor impact speed (limit = `max_penetration_m` + v_impact / physics_hz) | `max_penetration_m` |
 | Largest RPM gap between repeats at the same step | `max_repeat_rpm_diff` |
 | Angular momentum drift, torque-free cases only | `max_momentum_drift_ratio` |
@@ -356,7 +356,7 @@ numbers did not describe any real mass distribution.
 In B3-01 (first version) the tip rose 0.1 µm above the floor at 12.89 s, so the next
 step had no contact: a free-fall step of 42.5 µm. The engine's
 semi-implicit Euler turns only half of the potential energy lost in such
-a step into kinetic energy, so the total dips by ½·m·(g·h)² =
+a step into kinetic energy, so the total dips by ½·m·(g·Δt)² (Δt = 1/480 s) =
 1.04e-5 J at 480 Hz, and it comes back when contact returns (the
 corrected total is 0.0751248 J before and 0.0751247 J after). Measured
 against the dip, the recovery read as a rise of 1.12e-4 of the launch
