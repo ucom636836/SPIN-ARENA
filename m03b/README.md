@@ -10,11 +10,13 @@ case itself. B1–B3 test cases build on this.
 Headless (quits when done; exit code 0 = all PASS, 1 = any FAIL/INVALID):
 
 ```
-godot --headless --path m03b -- out=<results folder> cases=B0-01,B0-02
+godot --headless --fixed-fps 60 --path m03b -- out=<results folder> cases=B0-01,B0-02
 ```
 
-Both arguments are optional: `cases` defaults to every case, `out` to
-`user://results/<date_time>`. In the editor, press F5: the runner shows
+`--fixed-fps 60` runs the simulation as fast as the CPU allows instead of
+in real time (about 20x faster here); the results are bit-identical to a
+real-time run. Both arguments after `--` are optional: `cases` defaults to
+every case, `out` to `user://results/<date_time>`. In the editor, press F5: the runner shows
 progress and stays open when done.
 
 ## Modules
@@ -54,6 +56,7 @@ A negative limit in a case means "not checked".
 | Energy drift, dissipation-free cases only | `max_energy_drift_ratio` |
 | First-step RPM matches the launch RPM | `initial_rpm_tolerance_ratio` |
 | Inertia tensor agrees with the engine's | `max_tensor_mismatch` |
+| Mean max tilt agrees with another case (convergence) | `reference_test_id`, `max_tilt_diff_deg` |
 | No abnormal state (non-finite values, runaway speed, falling through) | always |
 
 Effective contact material follows the Godot Physics rule
@@ -64,9 +67,13 @@ the effective values are written to the summary.
 
 | ID | Purpose |
 |---|---|
-| B0-01 | Baseline with floor contact, M0.3-A conditions (900 RPM, 4°, 120 Hz) |
+| B0-01 | Baseline with floor contact: 900 RPM, 4°, **480 Hz**, 5 runs; max tilt must match B0-C960 within 2° |
 | B0-02 | Layer 1, free motion: no gravity, floor or drag; 900 RPM plus a 5 rad/s transverse kick |
 | B0-03 | Layer 1, free motion at high spin: 9000 RPM plus a 50 rad/s transverse kick |
+| B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
+
+The contact baseline runs at 480 Hz, not the 120 Hz first proposed for
+M0.3-B, because the contact run only converges around 480–960 Hz (below).
 
 ## Gyroscopic correction
 
@@ -91,16 +98,21 @@ to about 1e-6.
 
 ### Contact runs depend on the physics rate
 
-B0-01 (one run each, 30 s):
+Same contact setup, 30 s:
 
-| Rate | Energy rise / launch energy | Tilt at 10 s | Tilt at 30 s | Body touches floor |
+| Rate | Case | Energy rise / launch energy | Max tilt | Body touches floor |
 |---|---|---|---|---|
-| 120 Hz | 1.7e-3 (FAIL) | 9.6° | 31° (falls) | 26.8 s |
-| 240 Hz | 1.9e-5 | 6.2° | 14.0° | no |
-| 480 Hz | 3.1e-5 | 4.7° | 7.2° | no |
-| 960 Hz | 1.1e-4 (FAIL) | 4.6° | 5.7° | no |
+| 120 Hz | B0-C120 | 1.7e-3 | 31.1° | 26.8 s |
+| 240 Hz | B0-C240 | 5.5e-6 | 14.1° | no |
+| 480 Hz | B0-01 | 1.7e-5 | 7.2° | no |
+| 960 Hz | B0-C960 | 1.9e-4 | 5.8° | no |
 
 The tilt growth at 120 Hz is mostly a step-size error and converges only
 around 480–960 Hz. The energy rise grows again at high rates, so a second,
 per-step error source remains (suspected: the solver's position
 correction rotating the body without changing L; not yet verified).
+
+The step length used by the gyroscopic integration is
+`1 / Engine.physics_ticks_per_second`, not `state.step`: right after the
+runner changes the rate, `state.step` can still hold the old one, which
+broke B0-02 when it ran after a 480 Hz case.

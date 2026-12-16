@@ -5,12 +5,12 @@
 [resource]
 script = ExtResource("1")
 test_id = "B0-01"
-description = "Baseline with floor contact (M0.3-A conditions): 900 RPM, 4 deg tilt, 120 Hz."
+description = "Baseline with floor contact: 900 RPM, 4 deg tilt, 480 Hz. 480 Hz replaces 120 Hz because the contact run only converges around 480-960 Hz (see B0-C cases)."
 launch_rpm = 900.0
 launch_tilt_deg = 4.0
 launch_transverse_radps = 0.0
 start_height_m = 0.035
-physics_hz = 120
+physics_hz = 480
 gravity_enabled = true
 floor_enabled = true
 gyroscopic_correction = true
@@ -29,3 +29,5 @@ max_momentum_drift_ratio = -1.0
 max_energy_drift_ratio = -1.0
 initial_rpm_tolerance_ratio = 0.001
 max_tensor_mismatch = 0.001
+reference_test_id = "B0-C960"
+max_tilt_diff_deg = 2.0

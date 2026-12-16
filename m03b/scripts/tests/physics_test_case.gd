@@ -54,6 +54,13 @@ extends Resource
 @export var initial_rpm_tolerance_ratio: float = 0.001
 @export var max_tensor_mismatch: float = 0.001
 
+@export_group("Convergence")
+# Compare with another case in the same suite (usually the same setup
+# at a finer physics rate): the mean max tilt must agree within
+# max_tilt_diff_deg.
+@export var reference_test_id: String = ""
+@export var max_tilt_diff_deg: float = -1.0
+
 
 # Problems that make the case unusable, empty if valid.
 func validate() -> PackedStringArray:

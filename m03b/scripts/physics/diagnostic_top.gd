@@ -168,7 +168,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         return
 
     step_index += 1
-    time_s += state.step
+    time_s += _step_seconds()
 
     var rot_now: Basis = state.transform.basis.orthonormalized()
 
@@ -192,13 +192,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
             maxf(0.0, residual_contact_torque_nm)
             + maxf(0.0, air_drag_coefficient) * spin * spin)
         # Never brake past zero spin in one step.
-        var limit: float = absf(spin) * inertia.y / state.step
+        var limit: float = absf(spin) * inertia.y / _step_seconds()
         state.apply_torque(-signf(spin) * minf(torque, limit) * axis)
 
     _emit(state, _true_omega)
 
     if _use_gyroscopic():
         _hand_over_step(state, rot_now)
+
+
+# Length of the engine's physics step. state.step can still hold the
+# previous rate right after the runner changes physics_ticks_per_second,
+# and the exact rotation below needs the step the engine will take.
+func _step_seconds() -> float:
+    return 1.0 / Engine.physics_ticks_per_second
 
 
 # The closed form below needs an axisymmetric body (I_x == I_z).
@@ -224,7 +231,7 @@ func _world_inverse(rot: Basis) -> Basis:
 # engine still adds gravity and contact impulses, which are folded back
 # into L at the next callback. Nothing is damped or stabilised.
 func _hand_over_step(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
-    var h: float = state.step
+    var h: float = _step_seconds()
     var l_len: float = _momentum.length()
     if l_len < 1e-12:
         _given_omega = Vector3.ZERO

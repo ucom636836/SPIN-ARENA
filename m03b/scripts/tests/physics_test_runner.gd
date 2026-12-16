@@ -44,6 +44,9 @@ var collector: DiagnosticCollector
 var case_runs: Array[DiagnosticCollector] = []
 
 var summary_lines: Array[String] = []
+# One entry per case, turned into summary_lines at the end so that
+# cross-case (convergence) checks can see every case first.
+var case_results: Array[Dictionary] = []
 var run_lines: Array[String] = []
 var failed_cases: int = 0
 
@@ -184,10 +187,7 @@ func _start_case() -> void:
     var test := _current()
     var problems := test.validate()
     if not problems.is_empty():
-        failed_cases += 1
-        summary_lines.append("%s,INVALID%s,%s" % [
-            test.test_id, ",".repeat(SUMMARY_HEADER.count(",") - 2),
-            CSVExporter.quote("; ".join(problems))])
+        case_results.append({"test": test, "invalid": problems})
         _next_case()
         return
     run = 0
@@ -242,7 +242,7 @@ func _end_run(reason: String) -> void:
     if run < _current().repeats:
         _start_run()
     else:
-        summary_lines.append(_evaluate_case())
+        case_results.append(_evaluate_case())
         _next_case()
 
 
@@ -256,6 +256,9 @@ func _next_case() -> void:
 
 func _finish() -> void:
     phase = "done"
+    _check_references()
+    for r in case_results:
+        summary_lines.append(_summary_line(r))
     exporter.write_lines("test_summary.csv", summary_lines)
     exporter.write_lines("runs_summary.csv", run_lines)
     for line in summary_lines:
@@ -281,10 +284,11 @@ func _run_line(c: DiagnosticCollector, reason: String) -> String:
         c.momentum_drift, c.energy_drift, c.collision_count, c.max_tensor_mismatch]
 
 
-func _evaluate_case() -> String:
+func _evaluate_case() -> Dictionary:
     var test := _current()
     var runs := case_runs
-    var notes := PackedStringArray()
+    var notes := PackedStringArray()   # failed checks
+    var info := PackedStringArray()    # remarks that do not fail the case
 
     var rebound := 0.0
     var rebound_ratio := 0.0
@@ -348,23 +352,74 @@ func _evaluate_case() -> String:
     if test.max_tensor_mismatch >= 0.0 and tensor > test.max_tensor_mismatch:
         notes.append("inertia tensor mismatch %s" % _sci(tensor))
 
-    var status := "PASS" if notes.is_empty() else "FAIL"
-    if status == "FAIL":
-        failed_cases += 1
     if fall_runs < runs.size() and test.floor_enabled:
-        notes.append("no body contact in %d of %d runs" % [runs.size() - fall_runs, runs.size()])
+        info.append("no body contact in %d of %d runs" % [runs.size() - fall_runs, runs.size()])
 
     var n := float(runs.size())
+    return {
+        "test": test,
+        "failures": notes,
+        "info": info,
+        "mean_max_tilt": tilt_sum / n,
+        # Summary columns between status and notes, in header order.
+        "values": [
+            tilt_sum / n,
+            fall_sum / fall_runs if fall_runs > 0 else -1.0,
+            change_sum / n, runs.size(), spin_sum / n,
+            rebound, _sci(rebound_ratio), penetration * 1000.0,
+            _sci(m_drift), _sci(e_drift), repeat_diff,
+            runs[0].first_rpm, test.launch_rpm,
+            test.top_friction, test.top_bounce, test.floor_friction, test.floor_bounce,
+            PhysicsStateReset.effective_friction(test),
+            PhysicsStateReset.effective_bounce(test),
+            test.physics_hz, str(test.gyroscopic_correction)],
+    }
+
+
+# Convergence: a case with reference_test_id must match that case's
+# mean max tilt within max_tilt_diff_deg.
+func _check_references() -> void:
+    var by_id := {}
+    for r in case_results:
+        by_id[r.test.test_id] = r
+    for r in case_results:
+        var test: PhysicsTestCase = r.test
+        if r.has("invalid") or test.reference_test_id.is_empty():
+            continue
+        # Packed arrays are values in a Dictionary: edit a copy, store it back.
+        var failures: PackedStringArray = r.failures
+        var info: PackedStringArray = r.info
+        var ref: Dictionary = by_id.get(test.reference_test_id, {})
+        if ref.is_empty() or ref.has("invalid"):
+            failures.append("reference %s was not run" % test.reference_test_id)
+        else:
+            var diff: float = absf(r.mean_max_tilt - ref.mean_max_tilt)
+            var text := "max tilt %.3f deg vs %.3f deg in %s (diff %.3f)" % [
+                r.mean_max_tilt, ref.mean_max_tilt, test.reference_test_id, diff]
+            if test.max_tilt_diff_deg >= 0.0 and diff > test.max_tilt_diff_deg:
+                failures.append(text + ", limit %.3f" % test.max_tilt_diff_deg)
+            else:
+                info.append(text)
+        r.failures = failures
+        r.info = info
+
+
+func _summary_line(r: Dictionary) -> String:
+    var test: PhysicsTestCase = r.test
+    if r.has("invalid"):
+        failed_cases += 1
+        return "%s,INVALID%s,%s" % [
+            test.test_id, ",".repeat(SUMMARY_HEADER.count(",") - 2),
+            CSVExporter.quote("; ".join(r.invalid))]
+    var failures: PackedStringArray = r.failures
+    var status := "PASS" if failures.is_empty() else "FAIL"
+    if status == "FAIL":
+        failed_cases += 1
+    var notes := failures.duplicate()
+    notes.append_array(r.info)
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
-        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,%s") % [
-        test.test_id, status, tilt_sum / n,
-        fall_sum / fall_runs if fall_runs > 0 else -1.0,
-        change_sum / n, runs.size(), spin_sum / n,
-        rebound, _sci(rebound_ratio), penetration * 1000.0, _sci(m_drift), _sci(e_drift), repeat_diff,
-        runs[0].first_rpm, test.launch_rpm,
-        test.top_friction, test.top_bounce, test.floor_friction, test.floor_bounce,
-        PhysicsStateReset.effective_friction(test), PhysicsStateReset.effective_bounce(test),
-        test.physics_hz, str(test.gyroscopic_correction), CSVExporter.quote("; ".join(notes))]
+        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,%s") % (
+        [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 
 # Short scientific notation (GDScript % has no %e).
