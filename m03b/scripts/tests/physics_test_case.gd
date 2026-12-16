@@ -142,8 +142,8 @@ func validate() -> PackedStringArray:
         problems.append("repeats must be >= 1")
     if max_duration_s <= 0.0 or max_duration_s > 30.0:
         problems.append("max_duration_s must be in (0, 30]")
-    if physics_hz < 30 or physics_hz > 1000:
-        problems.append("physics_hz must be in [30, 1000]")
+    if physics_hz < 30 or physics_hz > 4000:
+        problems.append("physics_hz must be in [30, 4000]")
     if launch_rpm < 0.0:
         problems.append("launch_rpm must be >= 0")
     if com_height_m <= DiagnosticTop.TIP_RADIUS or com_height_m > 0.05:

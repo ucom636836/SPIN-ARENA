@@ -106,6 +106,15 @@ var precession_tilt_sum: float = 0.0
 var precession_spin_sum: float = 0.0
 var precession_samples: int = 0
 var _prev_azimuth: float = NAN
+# Least-squares fit of the unwrapped azimuth against time. The endpoint
+# difference was off by up to 1 % when the axis loops after landing (B3-P1:
+# tilt 3.3..4.9 deg around a 4 deg launch); the slope is not (M1.0-6).
+var _ls_n: int = 0
+var _ls_t0: float = 0.0
+var _ls_st: float = 0.0
+var _ls_sa: float = 0.0
+var _ls_stt: float = 0.0
+var _ls_sta: float = 0.0
 var _prev_azimuth_t: float = 0.0
 
 var _prev_e: float = NAN
@@ -205,6 +214,14 @@ func record(s: Dictionary) -> void:
                 precession_time += t - _prev_azimuth_t
             _prev_azimuth = az
             _prev_azimuth_t = t
+            if _ls_n == 0:
+                _ls_t0 = t
+            var x: float = t - _ls_t0
+            _ls_n += 1
+            _ls_st += x
+            _ls_sa += precession_angle
+            _ls_stt += x * x
+            _ls_sta += x * precession_angle
             precession_tilt_sum += s.tilt
             precession_spin_sum += absf(s.omega_axial)
             precession_samples += 1
@@ -259,7 +276,11 @@ func record(s: Dictionary) -> void:
             tilt_at_wall = s.tilt
     elif wall_now == 0 and wall_before > 0 and _wall_v_before < -0.0001:
         var r: float = lin_vel.dot(WALL_NORMAL) / -_wall_v_before
-        var judged: bool = -_wall_v_before >= test.min_restitution_speed_mps
+        # Only the launch impact (the first) is judged: restitution from the
+        # centre of mass means nothing once the top tips over and rolls into
+        # the wall (B1-B01 on Jolt at 960 Hz: 0.17 at 3.35 s, M1.0-6).
+        var judged: bool = (-_wall_v_before >= test.min_restitution_speed_mps
+            and wall_impacts == 1)
         if judged:
             restitutions.append(r)
             max_restitution = maxf(max_restitution, r)
@@ -355,23 +376,16 @@ static func _vec(v: Vector3) -> String:
 
 
 # Measured precession rate (rad/s, magnitude); -1 when not measured.
+# Least-squares slope of the unwrapped azimuth. Compared with
+# PrecessionReference.mean_rate (exact equations with the landing nutation),
+# which replaced the steady-precession root in M1.0-6.
 func precession_rate() -> float:
-    if precession_time <= 0.0:
+    if precession_time <= 0.0 or _ls_n < 3:
         return -1.0
-    return absf(precession_angle) / precession_time
-
-
-# Exact slow steady-precession root for the mean tilt and spin of the
-# window; -1 when not measured or no real root.
-func precession_theory(ix: float, iy: float, m: float, g: float, l: float) -> float:
-    if precession_samples == 0:
+    var den: float = _ls_n * _ls_stt - _ls_st * _ls_st
+    if den <= 0.0:
         return -1.0
-    var c: float = cos(deg_to_rad(precession_tilt_sum / precession_samples))
-    var w: float = precession_spin_sum / precession_samples
-    var disc: float = iy * iy * w * w - 4.0 * ix * c * m * g * l
-    if disc < 0.0 or c <= 0.0:
-        return -1.0
-    return (iy * w - sqrt(disc)) / (2.0 * ix * c)
+    return absf((_ls_n * _ls_sta - _ls_st * _ls_sa) / den)
 
 
 # Time spinning on the tip before the body first touches the floor.

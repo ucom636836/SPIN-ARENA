@@ -525,3 +525,24 @@ Results and the comparison with Jolt: `../docs/M1.0_RESULTS.md`.
   driven in; depth beyond 0.2 mm is removed by moving the top along the
   normal, recorded as `max_edge_shift_mm`. B1-F01..03 repeat B1-C01..03
   with it and pass on both engines (normal |cos| 1.000, repeat spread 0).
+
+## M1.0-6 (engine choice and baselines)
+
+Chosen: Jolt (Godot 4.8) with the analytic arena edge, at 960 Hz. Details
+and data: `../docs/M1.0_RESULTS.md`, section 8.
+
+- **`spin_arena/physics_hz_scale`** (project setting, default 1) multiplies
+  every case's `physics_hz`. `jolt_override.cfg` sets 2: Jolt's tilt at
+  480 Hz is 2.3 deg off the converged value, while 960, 1920 and 3840 Hz
+  agree within 0.1 deg. Case files stay shared between engines.
+- **Baselines per engine**: `test_summary_baseline.csv` (GodotPhysics3D,
+  480 Hz) and `test_summary_baseline_jolt.csv` (Jolt, 960 Hz), chosen by
+  the running engine.
+- **Precession reference**: `PrecessionReference` integrates the exact
+  equations of a top dropped on a frictionless floor (the landing starts a
+  nutation, so the steady-precession root used before does not apply). The
+  rate is the least-squares slope of the azimuth, in the collector and the
+  reference alike. Both engines damp nutation numerically and read 0.5 to
+  3 % low, more at higher spin; the limit is 2.5 %.
+- **Energy rise** counts only if both the raw and the penetration-corrected
+  energy rise; **restitution** is judged on each run's first wall impact.

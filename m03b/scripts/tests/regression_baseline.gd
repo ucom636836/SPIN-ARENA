@@ -14,7 +14,14 @@ extends RefCounted
 # effects the cases measure.
 
 const DEFAULT_PATH := "res://resources/baseline/test_summary_baseline.csv"
+const JOLT_PATH := "res://resources/baseline/test_summary_baseline_jolt.csv"
 
+
+# Each engine keeps its own baseline: numbers from one engine are never a
+# reference for another (M1.0 review).
+static func default_path() -> String:
+    var engine := str(ProjectSettings.get_setting("physics/3d/physics_engine", ""))
+    return JOLT_PATH if engine == "Jolt Physics" else DEFAULT_PATH
 # metric -> [absolute tolerance, relative tolerance]; a value passes if
 # |current - baseline| <= abs + rel * |baseline|. -1 in a time column
 # means "never happened": both sides must agree on that.

@@ -12,7 +12,8 @@ extends Node3D
 #                       exit code 0 = all PASS and no regression,
 #                       1 = any FAIL/INVALID or regression
 #   baseline=<file>     baseline summary to compare with (default
-#                       res://resources/baseline/test_summary_baseline.csv)
+#                       res://resources/baseline/test_summary_baseline.csv,
+#                       or test_summary_baseline_jolt.csv on Jolt)
 #   save_baseline       write this run's summary as the baseline instead
 #                       of comparing (do it only after reviewing a change)
 #
@@ -72,7 +73,7 @@ var case_results: Array[Dictionary] = []
 var run_lines: Array[String] = []
 var failed_cases: int = 0
 
-var baseline_path: String = RegressionBaseline.DEFAULT_PATH
+var baseline_path: String = RegressionBaseline.default_path()
 var save_baseline: bool = false
 var run_info := {}
 var started_msec: int = 0
@@ -83,7 +84,7 @@ func _ready() -> void:
 
     var args := _parse_args()
     auto_quit = DisplayServer.get_name() == "headless" or args.has("autoquit")
-    baseline_path = str(args.get("baseline", RegressionBaseline.DEFAULT_PATH))
+    baseline_path = str(args.get("baseline", RegressionBaseline.default_path()))
     save_baseline = args.has("save_baseline")
     started_msec = Time.get_ticks_msec()
 
@@ -197,6 +198,11 @@ func _parse_args() -> Dictionary:
 func _load_cases(filter: String) -> Array[PhysicsTestCase]:
     var wanted := filter.split(",", false)
     var found: Array[PhysicsTestCase] = []
+    # Every case's physics rate times this (project setting, default 1).
+    # jolt_override.cfg sets 2: Jolt converges at 960 Hz, not 480 (M1.0-6),
+    # so on Jolt 480 Hz cases run at 960 and the 960 Hz reference at 1920.
+    var hz_scale: int = maxi(1, int(ProjectSettings.get_setting(
+        "spin_arena/physics_hz_scale", 1)))
     for file in DirAccess.get_files_at(CASE_DIR):
         var file_name := file.trim_suffix(".remap")
         if not file_name.ends_with(".tres"):
@@ -204,6 +210,9 @@ func _load_cases(filter: String) -> Array[PhysicsTestCase]:
         var res := load(CASE_DIR.path_join(file_name))
         if res is PhysicsTestCase:
             if wanted.is_empty() or wanted.has(res.test_id):
+                if hz_scale != 1:
+                    res = res.duplicate()
+                    res.physics_hz *= hz_scale
                 found.append(res)
     found.sort_custom(func(a, b): return a.test_id < b.test_id)
     return found
@@ -222,6 +231,7 @@ func _write_run_info() -> void:
         "physics/3d/solver/contact_max_separation",
         "physics/3d/solver/solver_iterations",
         "physics/3d/solver/default_contact_bias",
+        "spin_arena/physics_hz_scale",
         # Jolt Physics (Godot 4.4+); see jolt_override.cfg.
         "physics/jolt_physics_3d/limits/max_angular_velocity",
         "physics/jolt_physics_3d/simulation/penetration_slop",
@@ -444,6 +454,7 @@ func _evaluate_case() -> Dictionary:
     var prec_rate := -1.0
     var prec_theory := -1.0
     var prec_error := -1.0
+    var reference_rate := -2.0
 
     # A step without contact is a free-fall step, and the engine's
     # semi-implicit Euler turns only half of the potential energy lost in
@@ -451,13 +462,20 @@ func _evaluate_case() -> Dictionary:
     # back when contact returns. That recovery is not an energy gain.
     var g_eff: float = top.gravity if test.gravity_enabled else 0.0
     var step_dip: float = 0.5 * DiagnosticTop.MASS * pow(g_eff * step_s, 2.0)
+    # A rise counts only if both the raw and the penetration-corrected
+    # energy show it. Each has an artifact the other lacks: the raw energy
+    # rises when the solver lifts a part out of its allowed penetration;
+    # the corrected energy rises when a part sinks while the top pivots on
+    # another contact (the centre of mass drops less than the depth the
+    # correction adds back; B2-01 on Jolt, M1.0-6). Work done on the top
+    # raises both.
     var rebound_excess := -INF
     for c in runs:
-        rebound = maxf(rebound, c.energy_rebound)
+        var judged: float = minf(c.energy_rebound, c.raw_energy_rebound)
+        rebound = maxf(rebound, judged)
         if absf(c.e0) > 0.0:
-            rebound_ratio = maxf(rebound_ratio, c.energy_rebound / absf(c.e0))
-            rebound_excess = maxf(rebound_excess,
-                (c.energy_rebound - step_dip) / absf(c.e0))
+            rebound_ratio = maxf(rebound_ratio, judged / absf(c.e0))
+            rebound_excess = maxf(rebound_excess, (judged - step_dip) / absf(c.e0))
         penetration = maxf(penetration, c.max_penetration)
         var fa: float = c.max_floor_impact_speed * step_s
         if c.max_penetration - fa > floor_excess:
@@ -515,9 +533,13 @@ func _evaluate_case() -> Dictionary:
         alignment = minf(alignment, c.min_normal_alignment)
         if test.max_precession_error_ratio >= 0.0:
             var rate: float = c.precession_rate()
-            var theory: float = c.precession_theory(top.inertia.x, top.inertia.y,
-                DiagnosticTop.MASS, top.gravity * (1.0 if test.gravity_enabled else 0.0),
-                test.com_height_m - DiagnosticTop.TIP_RADIUS)
+            # Exact reference with the landing nutation (M1.0-6), once per case.
+            if reference_rate < -1.5:
+                reference_rate = PrecessionReference.mean_rate(test, top.inertia.x,
+                    top.inertia.y, DiagnosticTop.MASS,
+                    top.gravity * (1.0 if test.gravity_enabled else 0.0),
+                    DiagnosticTop.TIP_RADIUS)
+            var theory: float = reference_rate
             if rate > 0.0 and theory > 0.0:
                 var err: float = absf(rate - theory) / theory
                 if err > prec_error:
