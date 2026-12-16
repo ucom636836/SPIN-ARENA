@@ -1,23 +1,47 @@
 # SPIN ARENA M0.3-B Physics Tests
 
-Automated physics test framework (milestone M0.3-B.0). It runs each test
+Automated physics test framework for SPIN ARENA M0.3-B. It runs each test
 case several times from an identical reset, records every physics step,
-writes CSVs and marks each case PASS / FAIL against limits stored in the
-case itself. B1–B3 test cases build on this.
+writes CSVs, marks each case PASS / FAIL against limits stored in the case
+itself, compares the results with a stored baseline (regression check) and
+writes a readable report. Cases: B0 (framework baseline), B1 (wall
+impact), B2 (launch RPM), B3 (centre of mass).
 
 ## Run
 
-Headless (quits when done; exit code 0 = all PASS, 1 = any FAIL/INVALID):
+Headless (quits when done; exit code 0 = all PASS and no regression,
+1 = any FAIL/INVALID or regression):
 
 ```
 godot --headless --fixed-fps 60 --path m03b -- out=<results folder> cases=B0-01,B0-02
 ```
+
+The whole suite (28 cases) takes about 3 minutes.
 
 `--fixed-fps 60` runs the simulation as fast as the CPU allows instead of
 in real time (about 20x faster here); the results are bit-identical to a
 real-time run. Both arguments after `--` are optional: `cases` defaults to
 every case, `out` to `user://results/<date_time>`. In the editor, press F5: the runner shows
 progress and stays open when done.
+
+### Regression baseline
+
+Every run compares its summary with
+`resources/baseline/test_summary_baseline.csv` (`baseline=<file>` picks
+another). After a deliberate change, review the new results, then store
+them as the new baseline:
+
+```
+godot --headless --fixed-fps 60 --path m03b -- out=<results folder> save_baseline
+```
+
+and commit the baseline file with the change. The tolerances
+(`RegressionBaseline.TOLERANCES`) cover the known run-to-run spread with
+room to spare: status must match; max tilt ±0.5°, fall time ±0.05 s
+(and both must agree on "never"), stable spin ±0.1 s, energy change
+±2e-4 J, energy rise ratio ±(1e-5 + 20 %), penetration ±0.05 mm, repeat
+RPM gap ±0.5, initial RPM ±0.1, mean restitution ±0.005, tilt after the
+wall ±0.5°, precession rate ±0.2 %.
 
 ## Modules
 
@@ -28,6 +52,8 @@ progress and stays open when done.
 | PhysicsStateReset | `scripts/physics/physics_state_reset.gd` | Applies a case and freezes the top at the start pose; launches it |
 | DiagnosticCollector | `scripts/diagnostics/diagnostic_collector.gd` | Per-step rows, contact events and run metrics (from M0.3-A) |
 | CSVExporter | `scripts/diagnostics/csv_exporter.gd` | Writes all result files |
+| RegressionBaseline | `scripts/tests/regression_baseline.gd` | Compares the summary with the stored baseline, metric by metric |
+| ReportWriter | `scripts/diagnostics/report_writer.gd` | Writes report.md |
 | DiagnosticTop | `scripts/physics/diagnostic_top.gd` | The spinning top rigid body (from M0.3-A) |
 
 Test cases live in `resources/test_cases/*.tres`. To add one, copy a
@@ -36,6 +62,8 @@ Test cases live in `resources/test_cases/*.tres`. To add one, copy a
 ## Output
 
 ```
+<out>/report.md                                   readable report: result, one row per case, regressions
+<out>/regression.csv                              every compared metric: baseline, current, allowed, result
 <out>/run_info.csv                                Godot version, engine, solver settings
 <out>/test_summary.csv                            one row per case, with PASS/FAIL and notes
 <out>/runs_summary.csv                            one row per run
@@ -164,6 +192,21 @@ Diagnostics added for this, per step: `attitude_residual_rad` and
 constant angular momentum); per run: `max_attitude_residual_rad` and
 `bias_energy_sum_j`. `contact_bias` sets the space's contact bias per case.
 
+## B4: automation and regression
+
+Against the M0.3-B B4 checklist: the runner loads every case, resets the
+physics state, runs it, writes the CSVs, writes the summary and
+`report.md`, and marks PASS / FAIL; the regression check adds
+reproducibility across suite runs, not just across repeats inside one.
+
+- A fresh run of the whole suite against the saved baseline: 319 metrics
+  compared, 0 outside tolerance.
+- Moving B0-01's centre of mass from 18 to 19 mm: caught (max tilt
+  7.21° → 8.78°, status PASS → FAIL), exit code 1.
+- Lowering B0-01's floor friction from 0.45 to 0.30 was not caught, and
+  correctly so: the results did not change at all, because the tip grips
+  the floor at any friction above about 0.01 (see B2, Precession).
+
 ## B1-A: wall impact
 
 Results (5 runs each, 480 Hz):
@@ -251,10 +294,15 @@ measured rate (azimuth of the horizontal angular momentum, 2–12 s)
 matches the slow root within 0.07–0.10 % (B2-P1…P3). The simple
 m·g·l / (I_y·ω) with l = 18 mm is 13 % too high.
 
-With tip friction (B2-03…06) the rate is about 0.88 of that: the round
-tip slips sideways at ω·r_tip·sin θ (0.05 m/s at 3000 RPM), and the
-friction torque this causes is several times the gravity torque. This is
-the contact model's friction, not an integration error.
+With tip friction (B2-03…06) the rate is about 0.88 of that, because the
+tip no longer slides: it grips the floor and rolls in a small circle (the
+centre of mass moves at a steady 0.011 m/s in B0-01). The frictionless
+theory, which assumes the centre of mass stays put, does not apply to a
+rolling tip. The friction coefficient itself barely matters here: B0-01
+gives bit-identical results for every effective friction from 0.1 to
+1.0, nearly the same down to 0.01, and the tip only starts to slide below
+about 0.003. (An earlier version of this README blamed friction torque
+from a sliding tip; the friction sweep shows the tip does not slide.)
 
 ## B3: centre-of-mass height
 

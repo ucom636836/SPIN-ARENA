@@ -9,7 +9,14 @@ extends Node3D
 #   cases=B0-01,B0-02   run only these test ids (default: all)
 #   out=<folder>        results folder (default: user://results/<time>)
 #   autoquit            quit when done (always on in --headless);
-#                       exit code 0 = all PASS, 1 = any FAIL/INVALID
+#                       exit code 0 = all PASS and no regression,
+#                       1 = any FAIL/INVALID or regression
+#   baseline=<file>     baseline summary to compare with (default
+#                       res://resources/baseline/test_summary_baseline.csv)
+#   save_baseline       write this run's summary as the baseline instead
+#                       of comparing (do it only after reviewing a change)
+#
+# Besides the CSVs, every run writes regression.csv and report.md.
 
 const CASE_DIR := "res://resources/test_cases"
 const HOLD_STEPS := 3
@@ -60,12 +67,20 @@ var case_results: Array[Dictionary] = []
 var run_lines: Array[String] = []
 var failed_cases: int = 0
 
+var baseline_path: String = RegressionBaseline.DEFAULT_PATH
+var save_baseline: bool = false
+var run_info := {}
+var started_msec: int = 0
+
 
 func _ready() -> void:
     _build_world()
 
     var args := _parse_args()
     auto_quit = DisplayServer.get_name() == "headless" or args.has("autoquit")
+    baseline_path = str(args.get("baseline", RegressionBaseline.DEFAULT_PATH))
+    save_baseline = args.has("save_baseline")
+    started_msec = Time.get_ticks_msec()
 
     var stamp := Time.get_datetime_string_from_system().replace("-", "") \
         .replace(":", "").replace("T", "_")
@@ -187,6 +202,7 @@ func _write_run_info() -> void:
     var info := Engine.get_version_info()
     var lines: Array[String] = ["key,value"]
     lines.append("godot_version,%s" % info.string)
+    run_info["godot_version"] = info.string
     for key in [
         "physics/3d/physics_engine",
         "physics/3d/default_gravity",
@@ -197,7 +213,9 @@ func _write_run_info() -> void:
         "physics/3d/solver/default_contact_bias",
     ]:
         lines.append("%s,%s" % [key, str(ProjectSettings.get_setting(key, "<missing>"))])
-    lines.append("started_at,%s" % Time.get_datetime_string_from_system())
+        run_info[key] = str(ProjectSettings.get_setting(key, "<missing>"))
+    run_info["started_at"] = Time.get_datetime_string_from_system()
+    lines.append("started_at,%s" % run_info.started_at)
     lines.append("cases,%s" % ";".join(cases.map(func(c): return c.test_id)))
     exporter.write_lines("run_info.csv", lines)
 
@@ -299,13 +317,38 @@ func _finish() -> void:
     exporter.write_lines("runs_summary.csv", run_lines)
     for line in summary_lines:
         print(line)
+
+    # Regression check against the stored baseline.
+    var regression := RegressionBaseline.new()
+    if save_baseline:
+        if RegressionBaseline.write_file(baseline_path, summary_lines):
+            print("Baseline saved: ", ProjectSettings.globalize_path(baseline_path))
+        else:
+            exporter.errors.append("could not write baseline " + baseline_path)
+        regression.missing = true
+    else:
+        regression.compare(RegressionBaseline.read_file(baseline_path), summary_lines)
+    exporter.write_lines("regression.csv", regression.csv_lines())
+    var elapsed: float = (Time.get_ticks_msec() - started_msec) / 1000.0
+    exporter.write_lines("report.md", ReportWriter.build(
+        summary_lines, run_info, regression, baseline_path, elapsed))
+    if regression.missing and not save_baseline:
+        print("No baseline at ", baseline_path, ": regression not checked")
+    elif not regression.missing:
+        print("Regressions: ", regression.regressions)
+        var by_case := regression.failures_by_case()
+        for id in by_case:
+            print("  ", id, ": ", "; ".join(by_case[id]))
+
     print("Results: ", exporter.absolute_root())
     for e in exporter.errors:
         push_error("CSV export failed: " + e)
-    status_label.text = "Done: %d case(s), %d not passed\n%s" % [
-        cases.size(), failed_cases, exporter.absolute_root()]
+    status_label.text = "Done: %d case(s), %d not passed, %d regression(s)\n%s" % [
+        cases.size(), failed_cases, regression.regressions, exporter.absolute_root()]
     if auto_quit:
-        get_tree().quit(1 if failed_cases > 0 or not exporter.errors.is_empty() else 0)
+        var bad: bool = (failed_cases > 0 or regression.regressions > 0
+            or not exporter.errors.is_empty())
+        get_tree().quit(1 if bad else 0)
 
 
 # ========================================
