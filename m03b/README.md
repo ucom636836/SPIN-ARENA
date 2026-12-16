@@ -7,6 +7,9 @@ itself, compares the results with a stored baseline (regression check) and
 writes a readable report. Cases: B0 (framework baseline), B1 (wall
 impact), B2 (launch RPM), B3 (centre of mass).
 
+Conclusions, plan checklist, known limits and recommendations for M1 are
+in `VALIDATION_REPORT.md` (Traditional Chinese).
+
 ## Run
 
 Headless (quits when done; exit code 0 = all PASS and no regression,
