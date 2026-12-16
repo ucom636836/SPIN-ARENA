@@ -333,6 +333,13 @@ func _evaluate_case() -> Dictionary:
     var rebound := 0.0
     var rebound_ratio := 0.0
     var penetration := 0.0
+    # Penetration beyond what one step of travel at the impact speed
+    # explains (see PhysicsTestCase.max_penetration_m).
+    var floor_excess := -INF
+    var floor_allow := 0.0
+    var wall_excess := -INF
+    var wall_allow := 0.0
+    var step_s: float = 1.0 / test.physics_hz
     var m_drift := 0.0
     var e_drift := 0.0
     var tensor := 0.0
@@ -360,6 +367,14 @@ func _evaluate_case() -> Dictionary:
         if absf(c.e0) > 0.0:
             rebound_ratio = maxf(rebound_ratio, c.energy_rebound / absf(c.e0))
         penetration = maxf(penetration, c.max_penetration)
+        var fa: float = c.max_floor_impact_speed * step_s
+        if c.max_penetration - fa > floor_excess:
+            floor_excess = c.max_penetration - fa
+            floor_allow = fa
+        var wa: float = c.max_wall_impact_speed * step_s
+        if c.max_wall_penetration - wa > wall_excess:
+            wall_excess = c.max_wall_penetration - wa
+            wall_allow = wa
         m_drift = maxf(m_drift, c.momentum_drift)
         e_drift = maxf(e_drift, c.energy_drift)
         tensor = maxf(tensor, c.max_tensor_mismatch)
@@ -404,9 +419,13 @@ func _evaluate_case() -> Dictionary:
     if test.max_energy_rebound_ratio >= 0.0 and rebound_ratio > test.max_energy_rebound_ratio:
         notes.append("energy rose %s of launch energy (limit %s)" % [
             _sci(rebound_ratio), _sci(test.max_energy_rebound_ratio)])
-    if test.floor_enabled and test.max_penetration_m >= 0.0 and penetration > test.max_penetration_m:
-        notes.append("penetration %.3f mm (limit %.3f mm)" % [
-            penetration * 1000.0, test.max_penetration_m * 1000.0])
+    if test.floor_enabled and test.max_penetration_m >= 0.0 and floor_excess > test.max_penetration_m:
+        notes.append("penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
+            (floor_excess + floor_allow) * 1000.0, test.max_penetration_m * 1000.0,
+            floor_allow * 1000.0])
+    elif test.floor_enabled and floor_allow > 0.0 and penetration > test.max_penetration_m:
+        info.append("penetration %.3f mm within one step at impact speed (%.3f mm)" % [
+            penetration * 1000.0, floor_allow * 1000.0])
     if runs.size() > 1 and test.max_repeat_rpm_diff >= 0.0 and repeat_diff > test.max_repeat_rpm_diff:
         notes.append("repeat RPM diff %.4f (limit %.4f)" % [repeat_diff, test.max_repeat_rpm_diff])
     if test.max_momentum_drift_ratio >= 0.0 and m_drift > test.max_momentum_drift_ratio:
@@ -420,9 +439,10 @@ func _evaluate_case() -> Dictionary:
     if test.wall_enabled:
         if impacts == 0:
             notes.append("top never reached the wall")
-        if test.max_penetration_m >= 0.0 and wall_pen > test.max_penetration_m:
-            notes.append("wall penetration %.3f mm (limit %.3f mm)" % [
-                wall_pen * 1000.0, test.max_penetration_m * 1000.0])
+        if test.max_penetration_m >= 0.0 and wall_excess > test.max_penetration_m:
+            notes.append("wall penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
+                (wall_excess + wall_allow) * 1000.0, test.max_penetration_m * 1000.0,
+                wall_allow * 1000.0])
         var allowed: float = PhysicsStateReset.effective_wall_bounce(test) + test.max_restitution_excess
         if test.max_restitution_excess >= 0.0 and rest_max > allowed:
             notes.append("wall restitution %.4f above effective bounce %.3f + %.3f" % [

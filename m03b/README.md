@@ -50,7 +50,7 @@ A negative limit in a case means "not checked".
 | Check | Field |
 |---|---|
 | Penetration-corrected total energy never rises above its earlier minimum (fraction of launch energy) | `max_energy_rebound_ratio` |
-| Deepest tip or rim penetration | `max_penetration_m` |
+| Deepest tip or rim penetration, beyond one step of travel at the fastest floor impact speed (limit = `max_penetration_m` + v_impact / physics_hz) | `max_penetration_m` |
 | Largest RPM gap between repeats at the same step | `max_repeat_rpm_diff` |
 | Angular momentum drift, torque-free cases only | `max_momentum_drift_ratio` |
 | Energy drift, dissipation-free cases only | `max_energy_drift_ratio` |
@@ -58,7 +58,7 @@ A negative limit in a case means "not checked".
 | Inertia tensor agrees with the engine's | `max_tensor_mismatch` |
 | Mean max tilt agrees with another case (convergence) | `reference_test_id`, `max_tilt_diff_deg` |
 | Wall cases: the top reaches the wall | `wall_enabled` |
-| Deepest wall penetration | `max_penetration_m` |
+| Deepest wall penetration, same rule with the wall impact speed | `max_penetration_m` |
 | Wall restitution (centre-of-mass normal speed out / in) at most the effective wall bounce plus a margin, for impacts arriving at `min_restitution_speed_mps` or faster | `max_restitution_excess` |
 | Every contact normal lines up with its surface normal (floor +y, wall −x) | `min_normal_alignment` |
 | No abnormal state (non-finite values, runaway speed, falling through) | always |
@@ -75,6 +75,7 @@ the effective values are written to the summary.
 | B0-02 | Layer 1, free motion: no gravity, floor or drag; 900 RPM plus a 5 rad/s transverse kick |
 | B0-03 | Layer 1, free motion at high spin: 9000 RPM plus a 50 rad/s transverse kick |
 | B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
+| B1-B01, B1-B02, B1-B03 | Wall impact, friction study: wall friction 0.1 / 0.4 / 0.8, wall bounce 0.05, otherwise as B1-A |
 | B1-A01, B1-A02, B1-A03 | Wall impact, restitution study: wall bounce 0 / 0.05 / 0.10, wall friction 0.40. Launched 1 mm above the floor at 1.2 m/s toward a wall 55 mm away; the top slides on its tip and hits at about 1 m/s. 480 Hz, 5 runs |
 
 The contact baseline runs at 480 Hz, not the 120 Hz first proposed for
@@ -185,6 +186,43 @@ Slow secondary touches (the top drifting back to the wall at about
 `wall_restitution_slow` and not judged: over such a contact the floor
 friction at the tip changes the centre-of-mass velocity more than the
 wall does.
+
+## B1-B: wall friction
+
+Results (5 runs each, 480 Hz, wall bounce 0.05):
+
+| Case | Wall friction | Spin loss at impact | Coulomb prediction | 0.1 s later | Body on floor |
+|---|---|---|---|---|---|
+| B1-B01 | 0.1 | 8.39 rad/s | 8.38 (sliding) | 807 RPM, 10° tilt | 2.04 s |
+| B1-B02 | 0.4 | 33.5 rad/s | 33.5 (sliding) | 567 RPM, 25° tilt | 0.19 s |
+| B1-B03 | 0.8 | 61.9 rad/s | 62.9 (sticking) | 247 RPM, 30° tilt | 0.08 s |
+
+- While the rim slides along the wall, the spin loss is μ·J·r / I_y and
+  grows in proportion to the friction.
+- At 0.8 the rim stops sliding during the impact: friction can at most
+  bring the rim-to-wall slip to zero, F = m·v_rim / (1 + m·r² / I_y)
+  ≈ 0.039 N·s, so the loss saturates. The same impulse throws the top
+  sideways: 0.72 m/s after the impact, against 0.11 m/s at 0.1.
+- Measured restitution 0.038 / 0.050 / 0.050.
+
+### Penetration on hard landings
+
+In B1-B03 the top is knocked over and the rim hits the floor at
+0.53 m/s. It is 0.02 mm above the floor at one step and 1.10 mm below it
+at the next, with no contact in between: collision is checked once per
+step, so a part can sink about one step of travel (v · h) before the
+first contact exists.
+
+| Rate | Impact speed | One step of travel | Deepest penetration |
+|---|---|---|---|
+| 480 Hz | 0.53 m/s | 1.11 mm | 1.10 mm |
+| 960 Hz | 0.58 m/s | 0.61 mm | 0.56 mm |
+
+The next step pushes it back out. Continuous collision detection in
+Godot covers straight-line motion only; this is the body rotating over.
+The penetration check therefore allows one step of travel at the
+fastest impact speed on top of `max_penetration_m`, so it still catches
+a body that sinks or passes through.
 
 ### Repeatability
 

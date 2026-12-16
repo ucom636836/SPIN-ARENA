@@ -56,6 +56,10 @@ extends Resource
 # energy can only fall. Uses the penetration-corrected total: potential
 # energy counted as if the lowest point sat on the floor.
 @export var max_energy_rebound_ratio: float = 0.0001
+# Deepest penetration into the floor or wall, on top of one step of travel
+# at the fastest impact speed: collision is checked once per step, so a
+# part arriving at speed v can sink about v * step before any contact
+# exists. Limit = max_penetration_m + v_impact / physics_hz.
 @export var max_penetration_m: float = 0.001
 # Largest RPM difference between repeats at the same step.
 @export var max_repeat_rpm_diff: float = 1.0

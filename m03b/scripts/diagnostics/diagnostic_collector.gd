@@ -55,6 +55,11 @@ var momentum_drift: float = 0.0
 var max_tilt: float = 0.0
 var max_penetration: float = 0.0          # floor, tip or rim
 var max_wall_penetration: float = 0.0
+# Fastest normal approach speed when a contact begins, per surface.
+# Collision is checked once per step, so a part arriving at speed v can
+# sink about v * step before the first contact exists.
+var max_floor_impact_speed: float = 0.0
+var max_wall_impact_speed: float = 0.0
 var max_tensor_mismatch: float = 0.0
 var first_tip_contact: float = -1.0       # tip on the floor
 var fall_time: float = -1.0               # body on the floor
@@ -175,6 +180,11 @@ func record(s: Dictionary) -> void:
             _event(s, pair + "_begin", pair,
                 _vec(c.position), _vec(n), _vec(v),
                 "%.6f" % v.dot(n), e)
+            var approach: float = maxf(0.0, -v.dot(n))
+            if c.other == "wall":
+                max_wall_impact_speed = maxf(max_wall_impact_speed, approach)
+            else:
+                max_floor_impact_speed = maxf(max_floor_impact_speed, approach)
             if pair == "tip_floor" and first_tip_contact < 0.0:
                 first_tip_contact = t
             if pair == "body_floor" and fall_time < 0.0:
