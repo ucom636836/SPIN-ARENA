@@ -54,6 +54,15 @@ var _momentum: Vector3 = Vector3.ZERO
 var _true_omega: Vector3 = Vector3.ZERO
 var _given_omega: Vector3 = Vector3.ZERO
 
+# Per-step check of the engine's attitude update. The engine rotates the
+# body by its angular velocity plus a hidden "biased" angular velocity
+# from contact position correction. attitude_residual_rad is the angle of
+# the rotation not explained by the angular velocity; bias_energy_step_j
+# is the change in rotational energy that rotation causes at constant
+# angular momentum (gyroscopic correction only).
+var attitude_residual_rad: float = 0.0
+var bias_energy_step_j: float = 0.0
+
 
 func _ready() -> void:
     gravity = float(ProjectSettings.get_setting(
@@ -159,6 +168,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         time_s = 0.0
         state.angular_velocity = _launch_angular
         _given_omega = _launch_angular
+        attitude_residual_rad = 0.0
+        bias_energy_step_j = 0.0
         _emit(state, _true_omega)
         if _use_gyroscopic():
             _hand_over_step(state, rot0)
@@ -172,14 +183,29 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
     var rot_now: Basis = state.transform.basis.orthonormalized()
 
+    # Attitude the engine should have reached from its angular velocity.
+    var omega_obs: Vector3 = state.angular_velocity
+    var w_len: float = omega_obs.length()
+    var expected: Basis = _prev_basis
+    if w_len > 1e-12:
+        expected = (Basis(omega_obs / w_len, w_len * _step_seconds())
+            * _prev_basis).orthonormalized()
+    attitude_residual_rad = (rot_now * expected.transposed()) \
+        .get_rotation_quaternion().get_angle()
+    if attitude_residual_rad > PI:
+        attitude_residual_rad = TAU - attitude_residual_rad
+    bias_energy_step_j = 0.0
+
     if _use_gyroscopic():
         # Whatever the engine added to the omega we handed it came from
         # torques and contact impulses during the step: I(R_prev) * dw.
         _momentum += _world_tensor(_prev_basis) * (
-            state.angular_velocity - _given_omega)
+            omega_obs - _given_omega)
         _true_omega = _world_inverse(rot_now) * _momentum
+        bias_energy_step_j = 0.5 * _momentum.dot(_true_omega) \
+            - 0.5 * _momentum.dot(_world_inverse(expected) * _momentum)
     else:
-        _true_omega = state.angular_velocity
+        _true_omega = omega_obs
     _prev_basis = rot_now
 
     var axis: Vector3 = rot_now.y
@@ -324,4 +350,6 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
         "linear_velocity": lin_vel,
         "tensor_mismatch": tensor_mismatch,
         "origin_y": state.transform.origin.y,
+        "attitude_residual": attitude_residual_rad,
+        "bias_energy": bias_energy_step_j,
     })

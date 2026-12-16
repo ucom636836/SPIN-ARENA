@@ -108,9 +108,35 @@ Same contact setup, 30 s:
 | 960 Hz | B0-C960 | 1.9e-4 | 5.8° | no |
 
 The tilt growth at 120 Hz is mostly a step-size error and converges only
-around 480–960 Hz. The energy rise grows again at high rates, so a second,
-per-step error source remains (suspected: the solver's position
-correction rotating the body without changing L; not yet verified).
+around 480–960 Hz.
+
+### Where the energy rise comes from
+
+Splitting the largest rise into its parts (run 1 of each case):
+
+| Rate | Rise | Δ rotational | Δ potential | Tip height change |
+|---|---|---|---|---|
+| 120 Hz | 1.6e-4 J | **+4.7e-4** | −3.7e-4 | down |
+| 240 Hz | 5.3e-7 J | −5.9e-8 | **+5.7e-7** | up 1.2 µm |
+| 480 Hz | 1.6e-6 J | −7.4e-7 | **+2.4e-6** | up 5.2 µm |
+| 960 Hz | 1.9e-5 J | −1.5e-5 | **+3.4e-5** | up 71 µm |
+
+- At 240 Hz and above the kinetic energy only falls (friction); the rise is
+  potential energy: the tip's penetration into the floor gets shallower
+  inside the solver's allowed band (0.2 mm), lifting the centre of mass.
+  At 960 Hz, m·g·71 µm = 3.5e-5 J, matching the measured 3.4e-5 J. This is
+  a position-level contact error, bounded by about m·g·0.2 mm ≈ 1e-4 J; it
+  does not keep growing.
+- At 120 Hz the rise is rotational energy: a real step-size error.
+- The first suspect, contact position correction rotating the body, is
+  ruled out: `attitude_residual_rad` (rotation not explained by the angular
+  velocity) stays below 1e-9 rad in B0-01 and B0-C240, and setting
+  `contact_bias` to 0 left the 960 Hz run unchanged.
+
+Diagnostics added for this, per step: `attitude_residual_rad` and
+`bias_energy_step_j` (energy change that unexplained rotation causes at
+constant angular momentum); per run: `max_attitude_residual_rad` and
+`bias_energy_sum_j`. `contact_bias` sets the space's contact bias per case.
 
 The step length used by the gyroscopic integration is
 `1 / Engine.physics_ticks_per_second`, not `state.step`: right after the

@@ -13,7 +13,7 @@ const STEP_HEADER := (
     + "potential_j,total_mechanical_j,"
     + "contact_count,tip_contacts,body_contacts,"
     + "tip_clearance_m,rim_clearance_m,vertical_velocity,"
-    + "tensor_mismatch,abnormal")
+    + "tensor_mismatch,attitude_residual_rad,bias_energy_step_j,abnormal")
 
 const EVENT_HEADER := (
     "test_id,run,step,time,event,part,"
@@ -48,6 +48,9 @@ var max_tensor_mismatch: float = 0.0
 var first_tip_contact: float = -1.0
 var fall_time: float = -1.0
 var collision_count: int = 0
+# Contact position correction (see DiagnosticTop.attitude_residual_rad).
+var max_attitude_residual: float = 0.0
+var bias_energy_sum: float = 0.0
 
 var _prev_e: float = NAN
 var _prev_parts := {}   # part -> contact count in the previous step
@@ -87,6 +90,8 @@ func record(s: Dictionary) -> void:
 
     max_tilt = maxf(max_tilt, s.tilt)
     max_tensor_mismatch = maxf(max_tensor_mismatch, s.tensor_mismatch)
+    max_attitude_residual = maxf(max_attitude_residual, s.attitude_residual)
+    bias_energy_sum += s.bias_energy
     if test.floor_enabled:
         max_penetration = maxf(max_penetration,
             -minf(minf(s.tip_clearance, s.rim_clearance), 0.0))
@@ -148,7 +153,7 @@ func record(s: Dictionary) -> void:
         + "%.9f,%.9f,"
         + "%d,%d,%d,"
         + "%.7f,%.7f,%.6f,"
-        + "%.6f,%d") % [
+        + "%.6f,%.9f,%.12f,%d") % [
             test.test_id, run_index, s.step, t, s.rpm, s.rpm_signed, s.tilt,
             lin_vel.length(), omega.length(), s.omega_axial, s.omega_transverse,
             momentum.x, momentum.y, momentum.z,
@@ -156,7 +161,7 @@ func record(s: Dictionary) -> void:
             s.e_pot, e,
             s.contacts.size(), parts.tip, parts.body,
             s.tip_clearance, s.rim_clearance, lin_vel.y,
-            s.tensor_mismatch, int(anomaly)])
+            s.tensor_mismatch, s.attitude_residual, s.bias_energy, int(anomaly)])
 
 
 # energy_before is the previous step's total energy.

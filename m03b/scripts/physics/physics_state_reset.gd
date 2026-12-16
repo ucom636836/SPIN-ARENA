@@ -40,6 +40,13 @@ static func reset(
 
     top.air_drag_coefficient = test.air_drag_coefficient
     top.gyroscopic_correction = test.gyroscopic_correction
+
+    var bias: float = test.contact_bias
+    if bias < 0.0:
+        bias = float(ProjectSettings.get_setting(
+            "physics/3d/solver/default_contact_bias", 0.8))
+    PhysicsServer3D.space_set_param(top.get_world_3d().space,
+        PhysicsServer3D.SPACE_PARAM_CONTACT_DEFAULT_BIAS, bias)
     top.gravity_scale = 1.0 if test.gravity_enabled else 0.0
 
     var top_mat := PhysicsMaterial.new()

@@ -25,6 +25,9 @@ extends Resource
 @export var air_drag_coefficient: float = 0.000000000015
 # Integrate the gyroscopic term GodotPhysics3D leaves out.
 @export var gyroscopic_correction: bool = true
+# Contact position-correction strength for this case (space parameter
+# contact_default_bias); negative = use the project setting.
+@export var contact_bias: float = -1.0
 
 @export_group("Materials")
 @export var top_friction: float = 0.42
