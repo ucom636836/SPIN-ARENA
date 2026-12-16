@@ -21,6 +21,23 @@ extends Resource
 @export var launch_linear_velocity: Vector3 = Vector3.ZERO
 
 @export_group("Arena")
+# Curved arena edge: the floor turns up along a quarter circle of radius
+# edge_radius_m that starts tangent to the floor at x = edge_x_m and ends
+# vertical at x = edge_x_m + edge_radius_m, then a vertical face up to
+# edge_radius_m + 0.02 m. Built as a triangle mesh with edge_segments
+# facets on the curve.
+@export var edge_enabled: bool = false
+@export var edge_x_m: float = 0.06
+@export var edge_radius_m: float = 0.03
+@export var edge_segments: int = 48
+# Facet length along z. Long thin triangles give bad cylinder contacts in
+# GodotPhysics3D; 0 builds one facet over the whole 0.7 m (B1-C first run).
+@export var edge_z_step_m: float = 0.01
+# "mesh": one ConcavePolygonShape3D. "boxes": one thin BoxShape3D per
+# facet, 5 mm thick behind the surface, 0.7 m long in z.
+@export_enum("mesh", "boxes") var edge_build: String = "boxes"
+@export var edge_friction: float = 0.4
+@export var edge_bounce: float = 0.0
 # A straight wall whose face is the plane x = wall_x_m, normal -x.
 @export var wall_enabled: bool = false
 @export var wall_x_m: float = 0.08
@@ -34,9 +51,16 @@ extends Resource
 @export var air_drag_coefficient: float = 0.000000000015
 # Integrate the gyroscopic term GodotPhysics3D leaves out.
 # Height of the centre of mass above the tip bottom, along the spin axis.
-# Moves only the mass centre (as with ballast): the collision shapes and
-# the principal moments about the centre of mass stay the same.
 @export var com_height_m: float = 0.018
+# "uniform": one solid cylinder; com_height_m moves only the centre of
+# mass (B0-B2 keep it at the cylinder centre, 18 mm).
+# "parts": tip sphere 2 g + body disc 28 g + weight disc 20 g (R 20 mm,
+# H 3 mm). The weight disc is placed so the centre of mass lands at
+# com_height_m; the inertia tensor is summed from the parts and the
+# weight disc collides. See DiagnosticTop.configure_mass().
+@export_enum("uniform", "parts") var mass_model: String = "uniform"
+# Godot's continuous collision detection for the top (linear motion only).
+@export var continuous_cd: bool = true
 @export var gyroscopic_correction: bool = true
 # Contact position-correction strength for this case (space parameter
 # contact_default_bias); negative = use the project setting.
@@ -117,8 +141,16 @@ func validate() -> PackedStringArray:
         problems.append("launch_rpm must be >= 0")
     if com_height_m <= DiagnosticTop.TIP_RADIUS or com_height_m > 0.05:
         problems.append("com_height_m must be in (tip radius, 0.05]")
+    if mass_model == "parts":
+        var wy: float = DiagnosticTop.solve_weight_y(com_height_m)
+        var span: Vector2 = DiagnosticTop.weight_y_range()
+        if wy < span.x or wy > span.y:
+            problems.append("com_height_m %.4f needs the weight disc at %.4f m, outside [%.4f, %.4f]"
+                % [com_height_m, wy, span.x, span.y])
+    if edge_enabled and (edge_radius_m <= 0.0 or edge_segments < 4):
+        problems.append("edge_radius_m must be > 0 and edge_segments >= 4")
     for v in [top_friction, top_bounce, floor_friction, floor_bounce,
-            wall_friction, wall_bounce]:
+            wall_friction, wall_bounce, edge_friction, edge_bounce]:
         if v < 0.0:
             problems.append("material values must be >= 0")
             break

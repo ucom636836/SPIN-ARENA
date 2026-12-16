@@ -23,8 +23,7 @@ const EVENT_HEADER := (
 
 const FLOOR_NORMAL := Vector3.UP
 const WALL_NORMAL := Vector3.LEFT     # wall face x = wall_x_m points to -x
-# The whole top more than this above the floor counts as airborne.
-const AIR_THRESHOLD := 0.0005
+
 
 var test: PhysicsTestCase
 var run_index: int = 0
@@ -60,6 +59,13 @@ var max_wall_penetration: float = 0.0
 # sink about v * step before the first contact exists.
 var max_floor_impact_speed: float = 0.0
 var max_wall_impact_speed: float = 0.0
+var max_edge_impact_speed: float = 0.0
+# Curved edge: deepest contact (from the contact points on both sides,
+# along the normal), highest centre of mass reached, worst normal match.
+var max_edge_penetration: float = 0.0
+var max_com_y: float = -INF
+var start_com_y: float = NAN
+var edge_contact_steps: int = 0
 var max_tensor_mismatch: float = 0.0
 var first_tip_contact: float = -1.0       # tip on the floor
 var fall_time: float = -1.0               # body on the floor
@@ -78,8 +84,13 @@ var max_restitution: float = -1.0
 var restitutions := PackedFloat64Array()
 var tilt_at_wall: float = -1.0
 var max_tilt_after_wall: float = 0.0
-# Bouncing: after the first floor contact, the whole top in the air.
+# Bouncing: after the first floor contact, no contact at all for at least
+# AIR_MIN_STEPS steps in a row (a single step without contact happens
+# while resting, see the free-fall allowance of the energy check).
+const AIR_MIN_STEPS := 3
 var air_episodes: int = 0
+var max_air_time: float = 0.0
+var _air_steps: int = 0
 var max_air_height: float = 0.0
 var max_up_velocity: float = 0.0
 
@@ -117,18 +128,35 @@ func record(s: Dictionary) -> void:
     var lin_vel: Vector3 = s.linear_velocity
 
     # Contacts per part and surface ("tip_floor", "body_wall", ...).
-    var pairs := {"tip_floor": 0, "body_floor": 0, "tip_wall": 0, "body_wall": 0}
+    var pairs := {"tip_floor": 0, "body_floor": 0, "tip_wall": 0, "body_wall": 0,
+        "tip_edge": 0, "body_edge": 0}
+    var edge_lift: float = 0.0
     var first_of := {}
     for c in s.contacts:
         var pair: String = c.part + "_" + c.other
         pairs[pair] = pairs.get(pair, 0) + 1
         if not first_of.has(pair):
             first_of[pair] = c
-        var expected: Vector3 = WALL_NORMAL if c.other == "wall" else FLOOR_NORMAL
+        var expected: Vector3 = FLOOR_NORMAL
+        if c.other == "wall":
+            expected = WALL_NORMAL
+        elif c.other == "edge":
+            expected = PhysicsStateReset.edge_normal(test, c.position)
         var n: Vector3 = c.normal
+        if c.other == "edge":
+            # Depth of the top's contact point behind the analytic surface;
+            # lifting the top out along n raises the centre of mass by
+            # depth * n.y.
+            var depth: float = PhysicsStateReset.edge_depth(test, c.position)
+            max_edge_penetration = maxf(max_edge_penetration, depth)
+            edge_lift = maxf(edge_lift, depth * maxf(0.0, n.normalized().y))
         if n.length() > 0.0:
-            min_normal_alignment = minf(min_normal_alignment,
-                absf(n.normalized().dot(expected)))
+            var align: float = absf(n.normalized().dot(expected))
+            if align < min_normal_alignment and align < 0.99:
+                # Each new worst off-surface normal, with where it was.
+                _event(s, "normal_off", pair, _vec(c.position), _vec(n.normalized()),
+                    _vec(expected), "%.5f" % align, s.e_total)
+            min_normal_alignment = minf(min_normal_alignment, align)
 
     # The contact solver lets a resting contact sink up to its allowed
     # penetration and the depth wanders inside that band, which moves
@@ -142,6 +170,7 @@ func record(s: Dictionary) -> void:
         lift = maxf(lift, -s.tip_clearance)
     if pairs.body_floor > 0:
         lift = maxf(lift, -s.rim_clearance)
+    lift = maxf(lift, edge_lift)
     var e: float = e_raw + s.weight * lift
     _raw_e_min = minf(_raw_e_min, e_raw)
     raw_energy_rebound = maxf(raw_energy_rebound, e_raw - _raw_e_min)
@@ -205,6 +234,8 @@ func record(s: Dictionary) -> void:
             var approach: float = maxf(0.0, -v.dot(n))
             if c.other == "wall":
                 max_wall_impact_speed = maxf(max_wall_impact_speed, approach)
+            elif c.other == "edge":
+                max_edge_impact_speed = maxf(max_edge_impact_speed, approach)
             else:
                 max_floor_impact_speed = maxf(max_floor_impact_speed, approach)
             if pair == "tip_floor" and first_tip_contact < 0.0:
@@ -235,15 +266,24 @@ func record(s: Dictionary) -> void:
 
     # Bouncing off the floor after the first landing.
     if first_tip_contact >= 0.0 and test.floor_enabled:
-        var floor_now: int = pairs.tip_floor + pairs.body_floor
-        var air: bool = floor_now == 0 and lowest > AIR_THRESHOLD
-        if air:
-            max_air_height = maxf(max_air_height, lowest)
-            if not _airborne:
-                air_episodes += 1
-                _event(s, "airborne", "", "", "", "", "%.7f" % lowest, e)
-        _airborne = air
+        if s.contacts.is_empty():
+            _air_steps += 1
+            if _air_steps >= AIR_MIN_STEPS:
+                max_air_height = maxf(max_air_height, lowest)
+                max_air_time = maxf(max_air_time, _air_steps / float(test.physics_hz))
+                if not _airborne:
+                    air_episodes += 1
+                    _event(s, "airborne", "", "", "", "", "%.7f" % lowest, e)
+                _airborne = true
+        else:
+            _air_steps = 0
+            _airborne = false
         max_up_velocity = maxf(max_up_velocity, lin_vel.y)
+    max_com_y = maxf(max_com_y, s.com_y)
+    if is_nan(start_com_y):
+        start_com_y = s.com_y
+    if pairs.tip_edge + pairs.body_edge > 0:
+        edge_contact_steps += 1
 
     if test.floor_enabled:
         var below: bool = s.rim_clearance <= 0.0

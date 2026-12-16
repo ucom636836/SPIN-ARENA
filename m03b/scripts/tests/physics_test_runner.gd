@@ -31,7 +31,11 @@ const SUMMARY_HEADER := (
     + "wall_impacts,mean_restitution,max_restitution,max_wall_penetration_mm,"
     + "tilt_at_wall,max_tilt_after_wall,air_episodes,max_air_height_mm,"
     + "max_up_velocity,min_normal_alignment,precession_rate,precession_theory,"
-    + "precession_error,com_height_mm,notes")
+    + "precession_error,com_height_mm,mass_model,inertia_x,inertia_y,weight_y_mm,"
+    + "continuous_cd,max_floor_impact_speed,max_wall_impact_speed,"
+    + "floor_pen_per_step_travel,wall_pen_per_step_travel,"
+    + "edge_contact_time,max_edge_penetration_mm,max_edge_impact_speed,"
+    + "max_com_rise_mm,max_air_time,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
@@ -54,6 +58,7 @@ var floor_body: StaticBody3D
 var floor_shape: CollisionShape3D
 var wall_body: StaticBody3D
 var wall_shape: CollisionShape3D
+var edge_body: StaticBody3D
 var status_label: Label
 
 var exporter: CSVExporter
@@ -158,6 +163,12 @@ func _build_world() -> void:
     wall_mesh.position.y = 0.03
     wall_body.add_child(wall_mesh)
 
+    # Curved arena edge, enabled per case; PhysicsStateReset rebuilds its
+    # collision shapes at every reset.
+    edge_body = StaticBody3D.new()
+    edge_body.name = "Edge"
+    add_child(edge_body)
+
     top = DiagnosticTop.new()
     top.name = "DiagnosticTop"
     add_child(top)
@@ -245,7 +256,7 @@ func _start_run() -> void:
     collector.begin(_current(), run + 1)
     top.collector = collector
     PhysicsStateReset.reset(_current(), top, floor_body, floor_shape,
-        wall_body, wall_shape)
+        wall_body, wall_shape, edge_body)
     hold_steps = 0
     phase = "hold"
 
@@ -383,6 +394,17 @@ func _evaluate_case() -> Dictionary:
     var floor_allow := 0.0
     var wall_excess := -INF
     var wall_allow := 0.0
+    var edge_excess := -INF
+    var edge_allow := 0.0
+    var floor_speed := 0.0
+    var wall_speed := 0.0
+    var edge_speed := 0.0
+    var floor_ratio := -1.0
+    var wall_ratio := -1.0
+    var edge_pen := 0.0
+    var edge_time := 0.0
+    var com_rise := 0.0
+    var air_time := 0.0
     var step_s: float = 1.0 / test.physics_hz
     var m_drift := 0.0
     var e_drift := 0.0
@@ -427,7 +449,24 @@ func _evaluate_case() -> Dictionary:
         if c.max_penetration - fa > floor_excess:
             floor_excess = c.max_penetration - fa
             floor_allow = fa
+        floor_speed = maxf(floor_speed, c.max_floor_impact_speed)
+        wall_speed = maxf(wall_speed, c.max_wall_impact_speed)
+        edge_speed = maxf(edge_speed, c.max_edge_impact_speed)
+        if fa > 0.0:
+            floor_ratio = maxf(floor_ratio, c.max_penetration / fa)
+        var ea: float = c.max_edge_impact_speed * step_s
+        if c.max_edge_penetration - ea > edge_excess:
+            edge_excess = c.max_edge_penetration - ea
+            edge_allow = ea
+        edge_pen = maxf(edge_pen, c.max_edge_penetration)
+        edge_time = maxf(edge_time, c.edge_contact_steps * step_s)
+        # Highest centre of mass above its launch height.
+        if c.max_com_y > -INF and not is_nan(c.start_com_y):
+            com_rise = maxf(com_rise, c.max_com_y - c.start_com_y)
+        air_time = maxf(air_time, c.max_air_time)
         var wa: float = c.max_wall_impact_speed * step_s
+        if wa > 0.0:
+            wall_ratio = maxf(wall_ratio, c.max_wall_penetration / wa)
         if c.max_wall_penetration - wa > wall_excess:
             wall_excess = c.max_wall_penetration - wa
             wall_allow = wa
@@ -525,6 +564,12 @@ func _evaluate_case() -> Dictionary:
     elif prec_error >= 0.0:
         info.append("precession %.4f rad/s vs theory %.4f (error %.5f)" % [
             prec_rate, prec_theory, prec_error])
+    if test.edge_enabled:
+        if edge_time <= 0.0:
+            notes.append("top never reached the edge")
+        if test.max_penetration_m >= 0.0 and edge_excess > test.max_penetration_m:
+            notes.append("edge penetration %.3f mm (limit %.3f mm + one step at impact speed %.3f mm)" % [
+                edge_pen * 1000.0, test.max_penetration_m * 1000.0, edge_allow * 1000.0])
     if test.min_normal_alignment >= 0.0 and alignment < test.min_normal_alignment:
         notes.append("contact normal off its surface normal: |cos| %.4f (limit %.4f)" % [
             alignment, test.min_normal_alignment])
@@ -559,7 +604,11 @@ func _evaluate_case() -> Dictionary:
             wall_pen * 1000.0,
             tilt_wall_sum / tilt_wall_runs if tilt_wall_runs > 0 else -1.0,
             tilt_after, air_eps, air_height * 1000.0, up_vel, alignment,
-            prec_rate, prec_theory, prec_error, test.com_height_m * 1000.0],
+            prec_rate, prec_theory, prec_error, test.com_height_m * 1000.0,
+            test.mass_model, _sci(top.inertia.x), _sci(top.inertia.y),
+            top.weight_y * 1000.0 if test.mass_model == "parts" else -1.0,
+            str(test.continuous_cd), floor_speed, wall_speed, floor_ratio, wall_ratio,
+            edge_time, edge_pen * 1000.0, edge_speed, com_rise * 1000.0, air_time],
     }
 
 
@@ -607,7 +656,9 @@ func _summary_line(r: Dictionary) -> String:
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
         + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,"
         + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,"
-        + "%.5f,%.5f,%.6f,%.2f,%s") % (
+        + "%.5f,%.5f,%.6f,%.2f,%s,%s,%s,%.3f,"
+        + "%s,%.4f,%.4f,%.3f,%.3f,"
+        + "%.4f,%.4f,%.4f,%.3f,%.4f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

@@ -14,10 +14,26 @@ const HEIGHT: float = 0.008
 const BODY_Y: float = 0.018
 const TIP_RADIUS: float = 0.0025
 
+# "parts" mass model: tip sphere + body disc + weight disc. The weight
+# disc height is solved from the case's target centre of mass; centre
+# of mass and inertia tensor both follow from the parts.
+const PART_TIP_MASS: float = 0.002
+const PART_BODY_MASS: float = 0.028
+const PART_WEIGHT_MASS: float = 0.020
+const WEIGHT_RADIUS: float = 0.020
+const WEIGHT_HEIGHT: float = 0.003
+
 # Collision shapes are added in this order in _ready(), so the
 # engine's local shape index tells which part a contact belongs to.
 const SHAPE_BODY: int = 0
 const SHAPE_TIP: int = 1
+const SHAPE_WEIGHT: int = 2
+
+var mass_model: String = "uniform"
+# Centre height of the weight disc ("parts" model only).
+var weight_y: float = 0.0
+var _weight_node: CollisionShape3D
+var _weight_visual: MeshInstance3D
 
 var air_drag_coefficient: float = 0.000000000015
 var residual_contact_torque_nm: float = 0.0
@@ -70,18 +86,7 @@ func _ready() -> void:
         "physics/3d/default_gravity", 9.8))
 
     mass = MASS
-
-    # Uniform cylinder: principal moments about the centre of
-    # mass in body axes (y = spin axis).
-    inertia = Vector3(
-        MASS * (3.0 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.0,
-        MASS * RADIUS * RADIUS / 2.0,
-        MASS * (3.0 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.0
-    )
-    inertia_valid = _check_inertia()
-
     center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-    center_of_mass = Vector3(0.0, BODY_Y, 0.0)
 
     can_sleep = false
     continuous_cd = true
@@ -106,6 +111,24 @@ func _ready() -> void:
     tip_shape.radius = TIP_RADIUS
     _add_shape(tip_shape, TIP_RADIUS)
 
+    # Weight disc, only collides in the "parts" model.
+    var weight_shape := CylinderShape3D.new()
+    weight_shape.radius = WEIGHT_RADIUS
+    weight_shape.height = WEIGHT_HEIGHT
+    _weight_node = _add_shape(weight_shape, BODY_Y)
+    _weight_visual = MeshInstance3D.new()
+    var weight_mesh := CylinderMesh.new()
+    weight_mesh.top_radius = WEIGHT_RADIUS
+    weight_mesh.bottom_radius = WEIGHT_RADIUS
+    weight_mesh.height = WEIGHT_HEIGHT
+    _weight_visual.mesh = weight_mesh
+    var weight_material := StandardMaterial3D.new()
+    weight_material.albedo_color = Color(0.85, 0.65, 0.2)
+    _weight_visual.material_override = weight_material
+    add_child(_weight_visual)
+
+    configure_mass("uniform", BODY_Y)
+
     var visual := MeshInstance3D.new()
     var mesh := CylinderMesh.new()
     mesh.top_radius = RADIUS
@@ -119,11 +142,70 @@ func _ready() -> void:
     add_child(visual)
 
 
-func _add_shape(shape: Shape3D, y: float) -> void:
+func _add_shape(shape: Shape3D, y: float) -> CollisionShape3D:
     var node := CollisionShape3D.new()
     node.shape = shape
     node.position.y = y
     add_child(node)
+    return node
+
+
+# "uniform": one solid cylinder (the body shape) of mass MASS with the
+# centre of mass at com_height (B0-B2 use BODY_Y, its own centre).
+# "parts": tip sphere, body disc and weight disc. The weight disc is put
+# where the centre of mass comes out at com_height, and the inertia
+# tensor about that centre of mass is summed from the parts (parallel
+# axis theorem), so the two always agree with the mass distribution.
+func configure_mass(model: String, com_height: float) -> void:
+    if model == "parts":
+        mass_model = "parts"
+        weight_y = solve_weight_y(com_height)
+        var com_y: float = parts_com_y(weight_y)
+        var d: float = TIP_RADIUS - com_y
+        # Tip: solid sphere.
+        var ix: float = 0.4 * PART_TIP_MASS * TIP_RADIUS * TIP_RADIUS + PART_TIP_MASS * d * d
+        var iy: float = 0.4 * PART_TIP_MASS * TIP_RADIUS * TIP_RADIUS
+        # Body and weight: solid cylinders.
+        for part in [[PART_BODY_MASS, RADIUS, HEIGHT, BODY_Y],
+                [PART_WEIGHT_MASS, WEIGHT_RADIUS, WEIGHT_HEIGHT, weight_y]]:
+            var m: float = part[0]
+            var r: float = part[1]
+            var h: float = part[2]
+            d = part[3] - com_y
+            ix += m * (3.0 * r * r + h * h) / 12.0 + m * d * d
+            iy += 0.5 * m * r * r
+        inertia = Vector3(ix, iy, ix)
+        center_of_mass = Vector3(0.0, com_y, 0.0)
+        _weight_node.position.y = weight_y
+        _weight_node.disabled = false
+        _weight_visual.position.y = weight_y
+        _weight_visual.visible = true
+    else:
+        mass_model = "uniform"
+        inertia = Vector3(
+            MASS * (3.0 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.0,
+            MASS * RADIUS * RADIUS / 2.0,
+            MASS * (3.0 * RADIUS * RADIUS + HEIGHT * HEIGHT) / 12.0)
+        center_of_mass = Vector3(0.0, com_height, 0.0)
+        _weight_node.disabled = true
+        _weight_visual.visible = false
+    inertia_valid = _check_inertia()
+
+
+static func parts_com_y(w_y: float) -> float:
+    return (PART_TIP_MASS * TIP_RADIUS + PART_BODY_MASS * BODY_Y
+        + PART_WEIGHT_MASS * w_y) / MASS
+
+
+static func solve_weight_y(com_height: float) -> float:
+    return (MASS * com_height - PART_TIP_MASS * TIP_RADIUS
+        - PART_BODY_MASS * BODY_Y) / PART_WEIGHT_MASS
+
+
+# Allowed weight-disc centre heights: its bottom no lower than the tip
+# centre, its centre at most 40 mm up.
+static func weight_y_range() -> Vector2:
+    return Vector2(TIP_RADIUS + WEIGHT_HEIGHT * 0.5, 0.040)
 
 
 # Principal moments must be positive, finite and satisfy the
@@ -296,14 +378,24 @@ func _max_extent(origin: Vector3, axis: Vector3, d: Vector3) -> float:
     var body: float = ((origin + axis * BODY_Y).dot(d)
         + RADIUS * sqrt(1.0 - ad * ad) + HEIGHT * 0.5 * ad)
     var tip: float = (origin + axis * TIP_RADIUS).dot(d) + TIP_RADIUS
-    return maxf(body, tip)
+    var out: float = maxf(body, tip)
+    if mass_model == "parts":
+        out = maxf(out, (origin + axis * weight_y).dot(d)
+            + WEIGHT_RADIUS * sqrt(1.0 - ad * ad) + WEIGHT_HEIGHT * 0.5 * ad)
+    return out
 
 
+# Height of the lowest point of the body (and weight disc) above y = 0.
 func rim_clearance(origin: Vector3, axis: Vector3) -> float:
     var up: float = clampf(absf(axis.y), 0.0, 1.0)
-    return (origin.y + axis.y * BODY_Y
+    var low: float = (origin.y + axis.y * BODY_Y
         - RADIUS * sqrt(1.0 - up * up)
         - HEIGHT * 0.5 * up)
+    if mass_model == "parts":
+        low = minf(low, origin.y + axis.y * weight_y
+            - WEIGHT_RADIUS * sqrt(1.0 - up * up)
+            - WEIGHT_HEIGHT * 0.5 * up)
+    return low
 
 
 func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
@@ -336,9 +428,11 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
         var shape: int = state.get_contact_local_shape(i)
         var other_obj: Object = state.get_contact_collider_object(i)
         contacts.append({
+            # The weight disc counts as part of the body.
             "part": "tip" if shape == SHAPE_TIP else "body",
             "other": String(other_obj.name).to_lower() if other_obj is Node else "unknown",
             "position": state.get_contact_local_position(i),
+            "collider_position": state.get_contact_collider_position(i),
             "normal": state.get_contact_local_normal(i),
             "velocity": state.get_contact_local_velocity_at_position(i),
         })

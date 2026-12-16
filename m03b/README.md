@@ -91,7 +91,8 @@ A negative limit in a case means "not checked".
 | Wall cases: the top reaches the wall | `wall_enabled` |
 | Deepest wall penetration, same rule with the wall impact speed | `max_penetration_m` |
 | Wall restitution (centre-of-mass normal speed out / in) at most the effective wall bounce plus a margin, for impacts arriving at `min_restitution_speed_mps` or faster | `max_restitution_excess` |
-| Every contact normal lines up with its surface normal (floor +y, wall −x) | `min_normal_alignment` |
+| Every contact normal lines up with its surface normal (floor +y, wall −x, curved edge: the analytic normal at the contact point) | `min_normal_alignment` |
+| Edge cases: the top reaches the edge; deepest edge penetration (behind the analytic surface), same rule with the edge impact speed | `edge_enabled`, `max_penetration_m` |
 | Steady precession rate matches the exact slow root (frictionless floor) | `max_precession_error_ratio`, `precession_from_s` |
 | No abnormal state (non-finite values, runaway speed, falling through) | always |
 
@@ -109,8 +110,11 @@ the effective values are written to the summary.
 | B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
 | B2-01 … B2-06 | RPM study: 300 / 450 / 600 / 900 / 1500 / 3000 RPM, otherwise as B0-01, 3 runs, 30 s |
 | B2-P1, B2-P2, B2-P3 | Precession check: 900 / 1500 / 3000 RPM on a frictionless floor, 12 s; rate must match theory within 1% |
-| B3-01 … B3-05 | Centre-of-mass study: 12 / 15 / 18 / 21 / 24 mm above the tip bottom, 900 RPM, otherwise as B0-01, 3 runs, 30 s |
-| B3-P1, B3-P2 | Precession check with the centre of mass at 12 / 24 mm, 1500 RPM, frictionless floor |
+| B3-01 … B3-07 | Centre-of-mass study, parts mass model: 12 / 15 / 18 / 21 / 24 / 17.1 / 16.2 mm above the tip bottom, 900 RPM, otherwise as B0-01, 3 runs, 30 s |
+| B3-P1, B3-P2 | Precession check, parts mass model, centre of mass at 12 / 24 mm, 1500 RPM, frictionless floor |
+| B1-C01, B1-C02, B1-C03 | Curved arena edge (quarter circle, R 30 mm, 24 facets) hit at 1.0 / 1.5 / 2.5 m/s; normal alignment and repeat spread recorded only (see B1-C) |
+| B1-D01 … B1-D05 | High-speed wall impact: 2 / 3 / 5 m/s at 480 Hz, 5 m/s at 960 Hz, 5 m/s without continuous CD; 3 runs |
+| B1-E01 … B1-E05 | Hard landing, tilted 30°: 2 / 3 / 5 m/s down at 480 Hz, 5 m/s at 960 Hz, 5 m/s without continuous CD (record only); 3 runs |
 | B1-B01, B1-B02, B1-B03 | Wall impact, friction study: wall friction 0.1 / 0.4 / 0.8, wall bounce 0.05, otherwise as B1-A |
 | B1-A01, B1-A02, B1-A03 | Wall impact, restitution study: wall bounce 0 / 0.05 / 0.10, wall friction 0.40. Launched 1 mm above the floor at 1.2 m/s toward a wall 55 mm away; the top slides on its tip and hits at about 1 m/s. 480 Hz, 5 runs |
 
@@ -309,29 +313,47 @@ from a sliding tip; the friction sweep shows the tip does not slide.)
 
 ## B3: centre-of-mass height
 
-`com_height_m` moves only the centre of mass, as ballast would: the
-collision shapes and the principal moments about the centre of mass stay
-the same. 900 RPM, friction as B0-01.
+B3 uses the **parts mass model** (`mass_model = "parts"`): a 2 g tip
+sphere, a 28 g body disc (R 25 mm, 8 mm thick) and a 20 g weight disc
+(R 20 mm, 3 mm thick). The weight disc is placed where the centre of mass
+comes out at `com_height_m`, and the inertia tensor about that centre of
+mass is summed from the three parts with the parallel axis theorem, so
+centre of mass and inertia always come from the same mass distribution.
+The weight disc also collides. B0, B1 and B2 keep the default uniform
+cylinder. 900 RPM, friction as B0-01.
 
-| Case | Centre of mass | l (to tip centre) | Fixed-tip threshold | 900 RPM / threshold | Max tilt | Body on floor |
-|---|---|---|---|---|---|---|
-| B3-01 | 12 mm | 9.5 mm | 296 RPM | 3.04 | 4.1° | never |
-| B3-02 | 15 mm | 12.5 mm | 381 RPM | 2.36 | 4.9° | never |
-| B3-03 | 18 mm | 15.5 mm | 477 RPM | 1.89 | 7.2° | never |
-| B3-04 | 21 mm | 18.5 mm | 584 RPM | 1.54 | 14.4° | never |
-| B3-05 | 24 mm | 21.5 mm | 701 RPM | 1.28 | 30.4° | 26.6 s |
+| Case | Centre of mass | Weight disc at | l (to tip centre) | I_x about CoM | Fixed-tip threshold | 900 RPM / threshold | Max tilt | Body on floor |
+|---|---|---|---|---|---|---|---|---|
+| B3-01 | 12 mm | 4.55 mm | 9.5 mm | 8.84e-6 | 373 RPM | 2.41 | 4.5° | never |
+| B3-02 | 15 mm | 12.05 mm | 12.5 mm | 7.28e-6 | 455 RPM | 1.98 | 6.2° | never |
+| B3-07 | 16.2 mm (0.90 H0) | 15.05 mm | 13.7 mm | 7.04e-6 | 497 RPM | 1.81 | 7.8° | never |
+| B3-06 | 17.1 mm (0.95 H0) | 17.3 mm | 14.6 mm | 6.99e-6 | 532 RPM | 1.69 | 9.6° | never |
+| B3-03 | 18 mm (H0) | 19.55 mm | 15.5 mm | 7.07e-6 | 570 RPM | 1.58 | 12.6° | never |
+| B3-04 | 21 mm | 27.05 mm | 18.5 mm | 8.21e-6 | 718 RPM | 1.25 | 30.4° | 25.0 s |
+| B3-05 | 24 mm | 34.55 mm | 21.5 mm | 1.07e-5 | 894 RPM | 1.01 | 30.4° | 8.4 s |
 
-A lower centre of mass gives a larger margin over the threshold and a
-smaller tilt growth. B3-03 reproduces B0-01 exactly, so the new setting
-leaves the default unchanged.
+I_y = 1.2755e-5 kg·m² in every case (the parts only move along the spin
+axis). Threshold: ω² > 4·m·g·l·(I_x + m·l²) / I_y². The order of the
+tilt growth follows the margin over the threshold exactly.
 
-Precession scales with l as theory says: B3-P1 (12 mm) 1.9113 rad/s
-against 1.9104, B3-P2 (24 mm) 4.3632 against 4.3589 (errors 0.04 % and
-0.10 %).
+Compared with the uniform cylinder used before (I_y 1.563e-5), the 20 g
+weight sits on a smaller radius, so I_y is 18 % lower, the threshold is
+higher and the top is less stable at the same centre of mass: at 18 mm
+the max tilt is 12.6° instead of 7.2°, at 24 mm it falls at 8.4 s
+instead of 26.6 s. I_x is not monotonic in the centre of mass: it is
+smallest around 17 mm, where the weight disc sits near the body disc.
+
+Precession scales with l as theory says: B3-P1 (12 mm) 2.3509 rad/s
+against 2.3505, B3-P2 (24 mm) 5.4225 against 5.4212 (errors 0.02 % and
+0.02 %), so the summed tensor is the one the engine integrates.
+
+The first B3 version moved only the centre of mass and kept the uniform
+cylinder's moments (thresholds 296–701 RPM, max tilt 4.1°–30.4°); those
+numbers did not describe any real mass distribution.
 
 ### Energy dip of a step without contact
 
-In B3-01 the tip rose 0.1 µm above the floor at 12.89 s, so the next
+In B3-01 (first version) the tip rose 0.1 µm above the floor at 12.89 s, so the next
 step had no contact: a free-fall step of 42.5 µm. The engine's
 semi-implicit Euler turns only half of the potential energy lost in such
 a step into kinetic energy, so the total dips by ½·m·(g·h)² =
@@ -382,3 +404,94 @@ bit-identical within each, differing by at most 0.56 RPM and 0.06° from
 the moment body–floor, body–wall and tip–floor contacts first coexist.
 This points to the order the engine solves simultaneous contacts in,
 not to random noise. It stays inside the 1 RPM repeat limit.
+
+## B1-C: curved arena edge
+
+The edge is a quarter circle, R 30 mm, rising from the floor at
+x = 60 mm to a vertical face at x = 90 mm, built from 24 flat facets
+(`edge_segments`). Each facet is a BoxShape3D 20 mm deep behind the
+surface (`edge_build = "boxes"`); behind a concave edge the boxes spread
+apart, so their depth never reaches into the arena. Friction 0.4,
+bounce 0.05, 480 Hz, 900 RPM, launched 1 mm above the floor toward it.
+Normals and depths are checked against the analytic circle, not the
+facets (a facet's normal is at most 1.9° off the circle's).
+
+| Case | Launch | Edge impact speed | Edge penetration | CoM rise | Energy rise | Worst normal |cos| | Repeat spread |
+|---|---|---|---|---|---|---|---|
+| B1-C01 | 1.0 m/s | 0.53 m/s | 0.78 mm | 0.2 mm | 3.8e-5 | 0.70 | 0.03 RPM |
+| B1-C02 | 1.5 m/s | 1.00 m/s | 1.11 mm | 7.6 mm | 2.0e-5 | 0.56 | 125 RPM |
+| B1-C03 | 2.5 m/s | 2.39 m/s | 1.23 mm | 5.6 mm | 3.1e-5 | 0.52 | 62 RPM |
+
+Energy, penetration and the rise up the edge (at most v²/2g) are
+physical. What is not:
+
+- **Contact normals near facet joints.** Every contact that begins on a
+  facet's face has the right normal (|cos| ≥ 0.999). The bad ones are of
+  the form (−cos α, sin α, 0), α the top's tilt: the radial normal of
+  the top's cylinder side, chosen by the engine's SAT test where the rim
+  meets a box corner at a facet joint. At 2.4 m/s the top's own cap
+  normal is chosen once (|cos| 0.52).
+- **Repeatability.** Runs of the same case part after such a contact,
+  by up to 125 RPM, and the spread changes from one process run to the
+  next.
+
+What was tried and dropped:
+
+| Edge / top shape | Worst normal |cos| | Energy rise | Note |
+|---|---|---|---|
+| ConcavePolygonShape3D, one triangle strip | 0.003 | 6.0e-3 | normals along the edge's length; the top went 348 mm "into" the edge |
+| ConcavePolygonShape3D, 1 cm triangles | 0.002 | 9.0e-3 | no better |
+| Boxes 5 mm deep, 48 facets | 0.22 | 4.1e-4 | SAT picks box edge × top axis |
+| **Boxes 20 mm deep, 24 facets (kept)** | 0.52 | 3.8e-5 | wrong normals only at facet joints |
+| Same, top body as a 32-sided convex hull | 0.01 | 3.7e-3 | worse |
+
+So B1-C checks energy and penetration and records normal alignment and
+repeat spread without judging them. A curved arena in GodotPhysics3D
+needs another contact model: Jolt (Godot 4.4+), or an analytic contact
+for the edge (the circle is known exactly, so normal and depth can be
+computed instead of found by SAT). This is open for M1.
+
+## B1-D / B1-E: high-speed impacts
+
+Collision is checked once per step, so a part can travel up to one step
+(v · h) into a surface before the first contact exists.
+
+**Wall impacts (B1-D)**, launched 1 mm above the floor toward the wall:
+
+| Case | Wall impact speed | Rate | Continuous CD | Wall penetration | / one step of travel |
+|---|---|---|---|---|---|
+| B1-D01 | 1.87 m/s | 480 Hz | on | 2.16 mm | 0.55 |
+| B1-D02 | 2.94 m/s | 480 Hz | on | 1.07 mm | 0.17 |
+| B1-D03 | 5.00 m/s | 480 Hz | on | 7.50 mm | 0.72 |
+| B1-D04 | 5.00 m/s | 960 Hz | on | 2.29 mm | 0.44 |
+| B1-D05 | 5.00 m/s | 480 Hz | off | 7.50 mm | 0.72 |
+
+Penetration depends on where in a step the impact falls, so it is not
+monotonic in speed, but it never passes one step of travel. Continuous
+CD does nothing here: B1-D05 is bit-identical to B1-D03. Only a higher
+rate helps (960 Hz: 2.3 mm). All contacts keep the wall normal, and the
+energy check passes.
+
+**Hard landings (B1-E)**, tilted 30° so tip and rim start about 5.6 mm
+above the floor, falling straight down:
+
+| Case | Launch | Rate | Continuous CD | Speed at first contact | Penetration |
+|---|---|---|---|---|---|
+| B1-E01 | 2 m/s | 480 Hz | on | 0.74 m/s | 0.22 mm |
+| B1-E02 | 3 m/s | 480 Hz | on | 2.76 m/s | 0.22 mm |
+| B1-E03 | 5 m/s | 480 Hz | on | 2.76 m/s | 0.22 mm |
+| B1-E04 | 5 m/s | 960 Hz | on | 0.49 m/s | 0.20 mm |
+| B1-E05 | 5 m/s | 480 Hz | off | 5.04 m/s | 13.7 mm |
+
+Continuous CD stops the landing, but by **cutting the velocity**, not by
+a collision: in B1-E03 the vertical speed drops from 5 m/s to 2.74 m/s
+in the step before contact, exactly the speed that covers the 5.7 mm gap
+in one step, and the kinetic energy above that is dropped. That is why
+3 and 5 m/s give identical results. Without it (B1-E05, record only) the
+tip sinks 13.7 mm, 1.3 steps of travel, and the energy check fails
+(3.9e-4).
+
+For M1: at combat speeds, penetration of a few mm is normal at 480 Hz,
+continuous CD does not help wall impacts, and where it acts on landings
+it removes impact energy before the contact, so restitution measured on
+such impacts would be too low.

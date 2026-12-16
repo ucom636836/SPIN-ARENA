@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1")
 test_id = "B3-P1"
-description = "Precession check with the centre of mass at 12 mm: 1500 RPM on a frictionless floor, 4 deg tilt, 480 Hz. The steady precession rate must match the exact slow root within 1%."
+description = "Precession check, parts mass model, centre of mass 12 mm: 1500 RPM on a frictionless floor, 4 deg tilt, 480 Hz. The steady precession rate must match the exact slow root within 1%."
 launch_rpm = 1500.0
 launch_tilt_deg = 4.0
 launch_transverse_radps = 0.0
@@ -32,3 +32,4 @@ initial_rpm_tolerance_ratio = 0.001
 max_tensor_mismatch = 0.001
 max_precession_error_ratio = 0.01
 precession_from_s = 2.0
+mass_model = "parts"

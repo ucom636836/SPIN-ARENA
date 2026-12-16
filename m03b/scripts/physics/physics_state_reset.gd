@@ -23,6 +23,106 @@ static func effective_bounce(test: PhysicsTestCase) -> float:
     return clampf(test.top_bounce + test.floor_bounce, 0.0, 1.0)
 
 
+# Replaces the edge body's collision shapes with the case's edge.
+static func build_edge(test: PhysicsTestCase, edge_body: StaticBody3D) -> void:
+    for child in edge_body.get_children():
+        if child is CollisionShape3D:
+            edge_body.remove_child(child)
+            child.free()
+    if not test.edge_enabled:
+        return
+    if test.edge_build == "mesh":
+        var node := CollisionShape3D.new()
+        node.shape = edge_mesh_shape(test)
+        edge_body.add_child(node)
+        return
+    var profile := edge_profile(test)
+    # Deep boxes: a thin box gives SAT a short axis (box edge x top axis)
+    # with less overlap than the surface normal, and the contact normal
+    # then points along it (B1-C, 5 mm boxes). Behind a concave edge the
+    # boxes spread apart, so depth never reaches into the arena.
+    var thickness := 0.02
+    for i in range(profile.size() - 1):
+        var a := profile[i]
+        var b := profile[i + 1]
+        var along := (b - a)
+        var length: float = along.length()
+        var t := along / length
+        # Inward normal (toward the arena): t rotated by +90 deg.
+        var n := Vector2(-t.y, t.x)
+        var mid := (a + b) * 0.5 - n * (thickness * 0.5)
+        var box := BoxShape3D.new()
+        box.size = Vector3(length, thickness, 0.7)
+        var node := CollisionShape3D.new()
+        node.shape = box
+        var basis := Basis(Vector3(t.x, t.y, 0.0), Vector3(n.x, n.y, 0.0), Vector3.BACK)
+        node.transform = Transform3D(basis, Vector3(mid.x, mid.y, 0.0))
+        edge_body.add_child(node)
+
+
+static func edge_profile(test: PhysicsTestCase) -> PackedVector2Array:
+    var x0: float = test.edge_x_m
+    var r: float = test.edge_radius_m
+    var profile := PackedVector2Array()
+    for i in range(test.edge_segments + 1):
+        var phi: float = PI * 0.5 * float(i) / test.edge_segments
+        profile.append(Vector2(x0 + r * sin(phi), r - r * cos(phi)))
+    profile.append(Vector2(x0 + r, r + 0.02))
+    return profile
+
+
+# Triangle mesh of the curved edge (see PhysicsTestCase.edge_*), faces
+# toward the arena (-x, +y). Extends over z in [-0.35, 0.35].
+static func edge_mesh_shape(test: PhysicsTestCase) -> ConcavePolygonShape3D:
+    var profile := edge_profile(test)
+    var zs := PackedFloat64Array()
+    var n_z: int = 1
+    if test.edge_z_step_m > 0.0:
+        n_z = maxi(1, ceili(0.7 / test.edge_z_step_m))
+    for k in range(n_z + 1):
+        zs.append(-0.35 + 0.7 * float(k) / n_z)
+    var faces := PackedVector3Array()
+    for i in range(profile.size() - 1):
+        var a := profile[i]
+        var b := profile[i + 1]
+        for k in range(n_z):
+            var a0 := Vector3(a.x, a.y, zs[k])
+            var a1 := Vector3(a.x, a.y, zs[k + 1])
+            var b0 := Vector3(b.x, b.y, zs[k])
+            var b1 := Vector3(b.x, b.y, zs[k + 1])
+            faces.append_array([a0, b0, b1, a0, b1, a1])
+    var shape := ConcavePolygonShape3D.new()
+    shape.backface_collision = true
+    shape.set_faces(faces)
+    return shape
+
+
+# How far point p lies inside the solid behind the curved edge (0 if in
+# front of it), from the analytic surface, not the facets.
+static func edge_depth(test: PhysicsTestCase, p: Vector3) -> float:
+    var x0: float = test.edge_x_m
+    var r: float = test.edge_radius_m
+    if p.x <= x0:
+        return 0.0
+    if p.y >= r:
+        return maxf(0.0, p.x - (x0 + r))
+    return maxf(0.0, Vector2(p.x - x0, p.y - r).length() - r)
+
+
+# Surface normal of the curved edge at the point on it nearest to p.
+static func edge_normal(test: PhysicsTestCase, p: Vector3) -> Vector3:
+    var x0: float = test.edge_x_m
+    var r: float = test.edge_radius_m
+    if p.y >= r:
+        return Vector3.LEFT
+    var c := Vector2(x0, r)
+    var v := c - Vector2(p.x, p.y)
+    if p.x <= x0 or v.length() < 1e-9:
+        return Vector3.UP
+    v = v.normalized()
+    return Vector3(v.x, v.y, 0.0)
+
+
 static func effective_wall_friction(test: PhysicsTestCase) -> float:
     return minf(test.top_friction, test.wall_friction)
 
@@ -50,14 +150,16 @@ static func reset(
     floor_body: StaticBody3D,
     floor_shape: CollisionShape3D,
     wall_body: StaticBody3D,
-    wall_shape: CollisionShape3D
+    wall_shape: CollisionShape3D,
+    edge_body: StaticBody3D = null
 ) -> void:
     Engine.physics_ticks_per_second = test.physics_hz
     Engine.max_physics_steps_per_frame = maxi(8, ceili(test.physics_hz / 15.0))
 
     top.air_drag_coefficient = test.air_drag_coefficient
     top.gyroscopic_correction = test.gyroscopic_correction
-    top.center_of_mass = Vector3(0.0, test.com_height_m, 0.0)
+    top.configure_mass(test.mass_model, test.com_height_m)
+    top.continuous_cd = test.continuous_cd
 
     var bias: float = test.contact_bias
     if bias < 0.0:
@@ -86,6 +188,14 @@ static func reset(
     # The wall box is 0.02 m thick; its face sits at x = wall_x_m.
     wall_body.position = Vector3(test.wall_x_m + 0.01, 0.0, 0.0)
     wall_body.visible = test.wall_enabled
+
+    if edge_body != null:
+        var edge_mat := PhysicsMaterial.new()
+        edge_mat.friction = test.edge_friction
+        edge_mat.bounce = test.edge_bounce
+        edge_body.physics_material_override = edge_mat
+        build_edge(test, edge_body)
+        edge_body.visible = test.edge_enabled
 
     top.hold(PARK)
 

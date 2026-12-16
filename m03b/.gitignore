@@ -1,6 +1,8 @@
 # Godot 4
 .godot/
 *.import
+# Keep the baseline CSV out of Godot's translation importer.
+!resources/baseline/*.csv.import
 export_presets.cfg
 
 # Local test output
