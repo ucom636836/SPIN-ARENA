@@ -1,0 +1,20 @@
+config_version=5
+
+[application]
+
+config/name="SPIN ARENA M0.3-A Diagnostics"
+run/main_scene="res://lab.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+
+[physics]
+
+3d/physics_engine="GodotPhysics3D"
+3d/solver/contact_max_allowed_penetration=0.0002
+3d/solver/contact_recycle_radius=0.001
+3d/solver/contact_max_separation=0.005
+common/physics_ticks_per_second=120
