@@ -44,6 +44,7 @@ var time_s: float = 0.0
 var _pending_launch: bool = false
 var _launch_transform: Transform3D = Transform3D.IDENTITY
 var _launch_angular: Vector3 = Vector3.ZERO
+var _launch_linear: Vector3 = Vector3.ZERO
 # Orientation at the previous callback: the one the engine used for its
 # last velocity update.
 var _prev_basis: Basis = Basis.IDENTITY
@@ -147,9 +148,11 @@ func hold(xform: Transform3D) -> void:
 
 # Unfreeze and set the exact initial state inside the next
 # physics step, so the first sample is the launch state.
-func launch(xform: Transform3D, initial_angular: Vector3) -> void:
+func launch(xform: Transform3D, initial_angular: Vector3,
+        initial_linear: Vector3 = Vector3.ZERO) -> void:
     _launch_transform = xform
     _launch_angular = initial_angular
+    _launch_linear = initial_linear
     _pending_launch = true
     freeze = false
 
@@ -158,7 +161,7 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
     if _pending_launch:
         _pending_launch = false
         state.transform = _launch_transform
-        state.linear_velocity = Vector3.ZERO
+        state.linear_velocity = _launch_linear
         var rot0: Basis = _launch_transform.basis.orthonormalized()
         _true_omega = _launch_angular
         _momentum = _world_tensor(rot0) * _launch_angular
@@ -287,6 +290,15 @@ func _hand_over_step(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     state.angular_velocity = _given_omega
 
 
+# Furthest point of the collision shapes along unit direction d.
+func _max_extent(origin: Vector3, axis: Vector3, d: Vector3) -> float:
+    var ad: float = clampf(absf(axis.dot(d)), 0.0, 1.0)
+    var body: float = ((origin + axis * BODY_Y).dot(d)
+        + RADIUS * sqrt(1.0 - ad * ad) + HEIGHT * 0.5 * ad)
+    var tip: float = (origin + axis * TIP_RADIUS).dot(d) + TIP_RADIUS
+    return maxf(body, tip)
+
+
 func rim_clearance(origin: Vector3, axis: Vector3) -> float:
     var up: float = clampf(absf(axis.y), 0.0, 1.0)
     return (origin.y + axis.y * BODY_Y
@@ -322,8 +334,10 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
     var contacts: Array[Dictionary] = []
     for i in state.get_contact_count():
         var shape: int = state.get_contact_local_shape(i)
+        var other_obj: Object = state.get_contact_collider_object(i)
         contacts.append({
             "part": "tip" if shape == SHAPE_TIP else "body",
+            "other": String(other_obj.name).to_lower() if other_obj is Node else "unknown",
             "position": state.get_contact_local_position(i),
             "normal": state.get_contact_local_normal(i),
             "velocity": state.get_contact_local_velocity_at_position(i),
@@ -351,6 +365,7 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
         "linear_velocity": lin_vel,
         "tensor_mismatch": tensor_mismatch,
         "origin_y": state.transform.origin.y,
+        "max_x": _max_extent(state.transform.origin, axis, Vector3.RIGHT),
         "attitude_residual": attitude_residual_rad,
         "bias_energy": bias_energy_step_j,
     })

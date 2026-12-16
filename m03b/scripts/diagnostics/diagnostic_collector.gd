@@ -11,14 +11,20 @@ const STEP_HEADER := (
     + "angular_momentum_x,angular_momentum_y,angular_momentum_z,"
     + "kinetic_energy,kinetic_linear_j,kinetic_rotational_j,"
     + "potential_j,total_mechanical_j,total_mechanical_corrected_j,"
-    + "contact_count,tip_contacts,body_contacts,"
-    + "tip_clearance_m,rim_clearance_m,vertical_velocity,"
+    + "contact_count,tip_contacts,body_contacts,wall_contacts,"
+    + "tip_clearance_m,rim_clearance_m,wall_clearance_m,"
+    + "velocity_x,vertical_velocity,"
     + "tensor_mismatch,attitude_residual_rad,bias_energy_step_j,abnormal")
 
 const EVENT_HEADER := (
-    "test_id,run,step,time,event,part,"
+    "test_id,run,step,time,event,pair,"
     + "contact_position,contact_normal,relative_velocity,"
-    + "normal_speed,energy_before,energy_after")
+    + "value,energy_before,energy_after")
+
+const FLOOR_NORMAL := Vector3.UP
+const WALL_NORMAL := Vector3.LEFT     # wall face x = wall_x_m points to -x
+# The whole top more than this above the floor counts as airborne.
+const AIR_THRESHOLD := 0.0005
 
 var test: PhysicsTestCase
 var run_index: int = 0
@@ -33,7 +39,6 @@ var last_rpm: float = 0.0
 var last_tilt: float = 0.0
 var anomaly: bool = false
 
-# Run metrics.
 # Energy checks use the penetration-corrected total (see record()); the
 # raw rebound is kept for reference.
 var raw_energy_rebound: float = 0.0
@@ -48,18 +53,37 @@ var energy_drift: float = 0.0
 var l0 := Vector3.ZERO
 var momentum_drift: float = 0.0
 var max_tilt: float = 0.0
-var max_penetration: float = 0.0
+var max_penetration: float = 0.0          # floor, tip or rim
+var max_wall_penetration: float = 0.0
 var max_tensor_mismatch: float = 0.0
-var first_tip_contact: float = -1.0
-var fall_time: float = -1.0
+var first_tip_contact: float = -1.0       # tip on the floor
+var fall_time: float = -1.0               # body on the floor
 var collision_count: int = 0
 # Contact position correction (see DiagnosticTop.attitude_residual_rad).
 var max_attitude_residual: float = 0.0
 var bias_energy_sum: float = 0.0
 
+# Contact geometry: worst |cos| between a contact normal and its surface.
+var min_normal_alignment: float = 1.0
+
+# Wall impacts. Restitution = centre-of-mass normal speed leaving the
+# wall / normal speed arriving.
+var wall_impacts: int = 0
+var max_restitution: float = -1.0
+var restitutions := PackedFloat64Array()
+var tilt_at_wall: float = -1.0
+var max_tilt_after_wall: float = 0.0
+# Bouncing: after the first floor contact, the whole top in the air.
+var air_episodes: int = 0
+var max_air_height: float = 0.0
+var max_up_velocity: float = 0.0
+
 var _prev_e: float = NAN
-var _prev_parts := {}   # part -> contact count in the previous step
+var _prev_lin_vel := Vector3.ZERO
+var _prev_pairs := {}   # "tip_floor" etc. -> contact count in the previous step
 var _rim_below: bool = false
+var _airborne: bool = false
+var _wall_v_before: float = 0.0
 
 
 func begin(case_data: PhysicsTestCase, run: int) -> void:
@@ -73,24 +97,39 @@ func begin(case_data: PhysicsTestCase, run: int) -> void:
 func record(s: Dictionary) -> void:
     var t: float = s.time
     var e_raw: float = s.e_total
-    # The contact solver lets a resting contact sink up to its allowed
-    # penetration and the depth wanders inside that band, which moves
-    # potential energy without any work being done. For parts the engine
-    # reports in contact, count potential energy as if that part sat on
-    # the floor. A part that only overshot into the floor during a fall,
-    # before any contact exists, is not corrected: its kinetic energy
-    # still holds the whole fall.
-    var lift: float = 0.0
-    if test.floor_enabled:
-        for c in s.contacts:
-            var depth: float = -(s.tip_clearance if c.part == "tip" else s.rim_clearance)
-            lift = maxf(lift, depth)
-    var e: float = e_raw + s.weight * lift
-    _raw_e_min = minf(_raw_e_min, e_raw)
-    raw_energy_rebound = maxf(raw_energy_rebound, e_raw - _raw_e_min)
     var omega: Vector3 = s.omega
     var momentum: Vector3 = s.momentum
     var lin_vel: Vector3 = s.linear_velocity
+
+    # Contacts per part and surface ("tip_floor", "body_wall", ...).
+    var pairs := {"tip_floor": 0, "body_floor": 0, "tip_wall": 0, "body_wall": 0}
+    var first_of := {}
+    for c in s.contacts:
+        var pair: String = c.part + "_" + c.other
+        pairs[pair] = pairs.get(pair, 0) + 1
+        if not first_of.has(pair):
+            first_of[pair] = c
+        var expected: Vector3 = WALL_NORMAL if c.other == "wall" else FLOOR_NORMAL
+        var n: Vector3 = c.normal
+        if n.length() > 0.0:
+            min_normal_alignment = minf(min_normal_alignment,
+                absf(n.normalized().dot(expected)))
+
+    # The contact solver lets a resting contact sink up to its allowed
+    # penetration and the depth wanders inside that band, which moves
+    # potential energy without any work being done. For parts the engine
+    # reports in contact with the floor, count potential energy as if that
+    # part sat on the floor. A part that only overshot into the floor
+    # during a fall, before any contact exists, is not corrected: its
+    # kinetic energy still holds the whole fall.
+    var lift: float = 0.0
+    if pairs.tip_floor > 0:
+        lift = maxf(lift, -s.tip_clearance)
+    if pairs.body_floor > 0:
+        lift = maxf(lift, -s.rim_clearance)
+    var e: float = e_raw + s.weight * lift
+    _raw_e_min = minf(_raw_e_min, e_raw)
+    raw_energy_rebound = maxf(raw_energy_rebound, e_raw - _raw_e_min)
 
     if first_rpm < 0.0:
         first_rpm = s.rpm
@@ -112,41 +151,72 @@ func record(s: Dictionary) -> void:
     max_tensor_mismatch = maxf(max_tensor_mismatch, s.tensor_mismatch)
     max_attitude_residual = maxf(max_attitude_residual, s.attitude_residual)
     bias_energy_sum += s.bias_energy
+
+    var lowest: float = minf(s.tip_clearance, s.rim_clearance)
     if test.floor_enabled:
-        max_penetration = maxf(max_penetration,
-            -minf(minf(s.tip_clearance, s.rim_clearance), 0.0))
+        max_penetration = maxf(max_penetration, -minf(lowest, 0.0))
+    var wall_clearance: float = test.wall_x_m - s.max_x if test.wall_enabled else INF
+    if test.wall_enabled:
+        max_wall_penetration = maxf(max_wall_penetration, -minf(wall_clearance, 0.0))
 
-    # Contacts per part, and begin/end events with geometry.
-    var parts := {"tip": 0, "body": 0}
-    var first_of := {}
-    for c in s.contacts:
-        parts[c.part] += 1
-        if not first_of.has(c.part):
-            first_of[c.part] = c
-
-    for part in ["tip", "body"]:
-        var before: int = _prev_parts.get(part, 0)
-        var now: int = parts[part]
+    # Begin/end events with contact geometry.
+    var all_pairs: Array = pairs.keys()
+    for p in _prev_pairs.keys():
+        if not all_pairs.has(p):
+            all_pairs.append(p)
+    for pair in all_pairs:
+        var before: int = _prev_pairs.get(pair, 0)
+        var now: int = pairs.get(pair, 0)
         if now > 0 and before == 0:
             collision_count += 1
-            var c: Dictionary = first_of[part]
+            var c: Dictionary = first_of[pair]
             var n: Vector3 = c.normal
             var v: Vector3 = c.velocity
-            _event(s, part + "_contact_begin", part,
+            _event(s, pair + "_begin", pair,
                 _vec(c.position), _vec(n), _vec(v),
                 "%.6f" % v.dot(n), e)
-            if part == "tip" and first_tip_contact < 0.0:
+            if pair == "tip_floor" and first_tip_contact < 0.0:
                 first_tip_contact = t
-            if part == "body" and fall_time < 0.0:
+            if pair == "body_floor" and fall_time < 0.0:
                 fall_time = t
         elif now == 0 and before > 0:
-            _event(s, part + "_contact_end", part, "", "", "", "", e)
-    _prev_parts = parts
+            _event(s, pair + "_end", pair, "", "", "", "", e)
+
+    # Wall impacts and restitution.
+    var wall_now: int = pairs.tip_wall + pairs.body_wall
+    var wall_before: int = _prev_pairs.get("tip_wall", 0) + _prev_pairs.get("body_wall", 0)
+    if wall_now > 0 and wall_before == 0:
+        wall_impacts += 1
+        _wall_v_before = _prev_lin_vel.dot(WALL_NORMAL)
+        if tilt_at_wall < 0.0:
+            tilt_at_wall = s.tilt
+    elif wall_now == 0 and wall_before > 0 and _wall_v_before < -0.0001:
+        var r: float = lin_vel.dot(WALL_NORMAL) / -_wall_v_before
+        var judged: bool = -_wall_v_before >= test.min_restitution_speed_mps
+        if judged:
+            restitutions.append(r)
+            max_restitution = maxf(max_restitution, r)
+        _event(s, "wall_restitution" if judged else "wall_restitution_slow",
+            "wall", "", "", "", "%.6f@%.4fm/s" % [r, -_wall_v_before], e)
+    if tilt_at_wall >= 0.0:
+        max_tilt_after_wall = maxf(max_tilt_after_wall, s.tilt)
+
+    # Bouncing off the floor after the first landing.
+    if first_tip_contact >= 0.0 and test.floor_enabled:
+        var floor_now: int = pairs.tip_floor + pairs.body_floor
+        var air: bool = floor_now == 0 and lowest > AIR_THRESHOLD
+        if air:
+            max_air_height = maxf(max_air_height, lowest)
+            if not _airborne:
+                air_episodes += 1
+                _event(s, "airborne", "", "", "", "", "%.7f" % lowest, e)
+        _airborne = air
+        max_up_velocity = maxf(max_up_velocity, lin_vel.y)
 
     if test.floor_enabled:
         var below: bool = s.rim_clearance <= 0.0
         if below and not _rim_below:
-            _event(s, "rim_geometry_ground_crossing", "body",
+            _event(s, "rim_geometry_ground_crossing", "body_floor",
                 "", "", "", "%.7f" % s.rim_clearance, e)
         _rim_below = below
 
@@ -164,6 +234,8 @@ func record(s: Dictionary) -> void:
     last_tilt = s.tilt
     rpm_series.append(s.rpm)
     _prev_e = e
+    _prev_lin_vel = lin_vel
+    _prev_pairs = pairs
 
     step_lines.append(
         ("%s,%d,%d,%.6f,%.6f,%.6f,%.6f,"
@@ -171,26 +243,30 @@ func record(s: Dictionary) -> void:
         + "%.9f,%.9f,%.9f,"
         + "%.9f,%.9f,%.9f,"
         + "%.9f,%.9f,%.9f,"
-        + "%d,%d,%d,"
-        + "%.7f,%.7f,%.6f,"
+        + "%d,%d,%d,%d,"
+        + "%.7f,%.7f,%.7f,"
+        + "%.6f,%.6f,"
         + "%.6f,%.9f,%.12f,%d") % [
             test.test_id, run_index, s.step, t, s.rpm, s.rpm_signed, s.tilt,
             lin_vel.length(), omega.length(), s.omega_axial, s.omega_transverse,
             momentum.x, momentum.y, momentum.z,
             s.e_lin + s.e_rot, s.e_lin, s.e_rot,
             s.e_pot, e_raw, e,
-            s.contacts.size(), parts.tip, parts.body,
-            s.tip_clearance, s.rim_clearance, lin_vel.y,
+            s.contacts.size(), pairs.tip_floor + pairs.tip_wall,
+            pairs.body_floor + pairs.body_wall, wall_now,
+            s.tip_clearance, s.rim_clearance,
+            wall_clearance if test.wall_enabled else -1.0,
+            lin_vel.x, lin_vel.y,
             s.tensor_mismatch, s.attitude_residual, s.bias_energy, int(anomaly)])
 
 
 # energy_before is the previous step's total energy.
-func _event(s: Dictionary, kind: String, part: String,
+func _event(s: Dictionary, kind: String, pair: String,
         pos: String, normal: String, vel: String,
         value: String, e_after: float) -> void:
     var e_before: float = e_after if is_nan(_prev_e) else _prev_e
     event_lines.append("%s,%d,%d,%.6f,%s,%s,%s,%s,%s,%s,%.9f,%.9f" % [
-        test.test_id, run_index, s.step, s.time, kind, part,
+        test.test_id, run_index, s.step, s.time, kind, pair,
         pos, normal, vel, value, e_before, e_after])
 
 

@@ -17,6 +17,15 @@ extends Resource
 @export var launch_transverse_radps: float = 0.0
 # Height of the body origin (bottom of the tip) at launch.
 @export var start_height_m: float = 0.035
+# Centre-of-mass velocity at launch.
+@export var launch_linear_velocity: Vector3 = Vector3.ZERO
+
+@export_group("Arena")
+# A straight wall whose face is the plane x = wall_x_m, normal -x.
+@export var wall_enabled: bool = false
+@export var wall_x_m: float = 0.08
+@export var wall_friction: float = 1.0
+@export var wall_bounce: float = 0.0
 
 @export_group("World")
 @export var physics_hz: int = 120
@@ -57,6 +66,16 @@ extends Resource
 # First sample RPM must match launch_rpm within this fraction.
 @export var initial_rpm_tolerance_ratio: float = 0.001
 @export var max_tensor_mismatch: float = 0.001
+# Wall restitution measured from the centre-of-mass normal velocity may
+# not exceed the effective wall bounce by more than this.
+@export var max_restitution_excess: float = 0.05
+# Only impacts arriving at least this fast are judged. In slow, long
+# contacts the floor friction at the tip changes the centre-of-mass
+# velocity more than the wall does, so the ratio means nothing there.
+@export var min_restitution_speed_mps: float = 0.1
+# Every contact normal must line up with the surface normal (floor +y,
+# wall -x) at least this well (|cos|).
+@export var min_normal_alignment: float = 0.99
 
 @export_group("Convergence")
 # Compare with another case in the same suite (usually the same setup
@@ -79,7 +98,8 @@ func validate() -> PackedStringArray:
         problems.append("physics_hz must be in [30, 1000]")
     if launch_rpm < 0.0:
         problems.append("launch_rpm must be >= 0")
-    for v in [top_friction, top_bounce, floor_friction, floor_bounce]:
+    for v in [top_friction, top_bounce, floor_friction, floor_bounce,
+            wall_friction, wall_bounce]:
         if v < 0.0:
             problems.append("material values must be >= 0")
             break

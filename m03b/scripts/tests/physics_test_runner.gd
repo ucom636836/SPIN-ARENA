@@ -19,14 +19,20 @@ const SUMMARY_HEADER := (
     + "runs,stable_spin_duration,energy_rebound_j,energy_rebound_ratio,"
     + "max_penetration_mm,momentum_drift,energy_drift,repeat_rpm_diff,"
     + "initial_rpm,launch_rpm,top_friction,top_bounce,floor_friction,floor_bounce,"
-    + "effective_friction,effective_bounce,physics_hz,gyroscopic_correction,notes")
+    + "effective_friction,effective_bounce,physics_hz,gyroscopic_correction,"
+    + "wall_friction,wall_bounce,effective_wall_friction,effective_wall_bounce,"
+    + "wall_impacts,mean_restitution,max_restitution,max_wall_penetration_mm,"
+    + "tilt_at_wall,max_tilt_after_wall,air_episodes,max_air_height_mm,"
+    + "max_up_velocity,min_normal_alignment,notes")
 
 const RUN_HEADER := (
     "test_id,run,end_reason,end_time,steps,first_rpm,final_rpm,"
     + "max_tilt,fall_time,stable_spin_duration,energy_start,energy_end,"
     + "energy_rebound_j,max_penetration_mm,momentum_drift,energy_drift,"
     + "collisions,max_tensor_mismatch,max_attitude_residual_rad,bias_energy_sum_j,"
-    + "raw_energy_rebound_j")
+    + "raw_energy_rebound_j,wall_impacts,restitutions,max_wall_penetration_mm,"
+    + "tilt_at_wall,max_tilt_after_wall,air_episodes,max_air_height_mm,"
+    + "max_up_velocity,min_normal_alignment")
 
 var cases: Array[PhysicsTestCase] = []
 var case_index: int = 0
@@ -38,6 +44,8 @@ var auto_quit: bool = false
 var top: DiagnosticTop
 var floor_body: StaticBody3D
 var floor_shape: CollisionShape3D
+var wall_body: StaticBody3D
+var wall_shape: CollisionShape3D
 var status_label: Label
 
 var exporter: CSVExporter
@@ -116,6 +124,23 @@ func _build_world() -> void:
     floor_mesh.mesh = visual_box
     floor_mesh.position.y = -0.1
     floor_body.add_child(floor_mesh)
+
+    # Straight arena wall, enabled per case. Face at x = wall_x_m.
+    wall_body = StaticBody3D.new()
+    wall_body.name = "Wall"
+    add_child(wall_body)
+    wall_shape = CollisionShape3D.new()
+    var wall_box := BoxShape3D.new()
+    wall_box.size = Vector3(0.02, 0.06, 0.7)
+    wall_shape.shape = wall_box
+    wall_shape.position.y = 0.03
+    wall_body.add_child(wall_shape)
+    var wall_mesh := MeshInstance3D.new()
+    var wall_visual := BoxMesh.new()
+    wall_visual.size = wall_box.size
+    wall_mesh.mesh = wall_visual
+    wall_mesh.position.y = 0.03
+    wall_body.add_child(wall_mesh)
 
     top = DiagnosticTop.new()
     top.name = "DiagnosticTop"
@@ -200,15 +225,24 @@ func _start_run() -> void:
     collector = DiagnosticCollector.new()
     collector.begin(_current(), run + 1)
     top.collector = collector
-    PhysicsStateReset.reset(_current(), top, floor_body, floor_shape)
+    PhysicsStateReset.reset(_current(), top, floor_body, floor_shape,
+        wall_body, wall_shape)
     hold_steps = 0
     phase = "hold"
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
     match phase:
         "hold":
-            # A few frozen steps so contacts from the last run clear.
+            # A few frozen steps parked away from every surface, so
+            # contacts from the last run clear. A new physics rate only
+            # takes effect at the next frame, and one frame can hold many
+            # steps, so count only steps that already run at the case's
+            # rate; otherwise the launch can land on an old-rate step.
+            var want: float = 1.0 / _current().physics_hz
+            if absf(delta - want) > want * 1e-6:
+                hold_steps = 0
+                return
             hold_steps += 1
             if hold_steps >= HOLD_STEPS:
                 PhysicsStateReset.launch(_current(), top)
@@ -235,7 +269,7 @@ func _end_reason() -> String:
 
 func _end_run(reason: String) -> void:
     top.collector = null
-    top.hold(PhysicsStateReset.start_transform(_current()))
+    top.hold(PhysicsStateReset.PARK)
     exporter.write_run(collector)
     run_lines.append(_run_line(collector, reason))
     case_runs.append(collector)
@@ -278,12 +312,16 @@ func _finish() -> void:
 # ========================================
 
 func _run_line(c: DiagnosticCollector, reason: String) -> String:
-    return "%s,%d,%s,%.6f,%d,%.4f,%.4f,%.4f,%.6f,%.6f,%.9f,%.9f,%.9f,%.4f,%.9f,%.9f,%d,%.9f,%.9f,%.12f,%.9f" % [
+    return "%s,%d,%s,%.6f,%d,%.4f,%.4f,%.4f,%.6f,%.6f,%.9f,%.9f,%.9f,%.4f,%.9f,%.9f,%d,%.9f,%.9f,%.12f,%.9f,%d,%s,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.6f" % [
         c.test.test_id, c.run_index, reason, c.last_time, c.rpm_series.size(),
         c.first_rpm, c.last_rpm, c.max_tilt, c.fall_time, c.stable_spin_duration(),
         c.e0, c.e_end, c.energy_rebound, c.max_penetration * 1000.0,
         c.momentum_drift, c.energy_drift, c.collision_count, c.max_tensor_mismatch,
-        c.max_attitude_residual, c.bias_energy_sum, c.raw_energy_rebound]
+        c.max_attitude_residual, c.bias_energy_sum, c.raw_energy_rebound,
+        c.wall_impacts, ";".join(Array(c.restitutions).map(func(r): return "%.4f" % r)),
+        c.max_wall_penetration * 1000.0, c.tilt_at_wall, c.max_tilt_after_wall,
+        c.air_episodes, c.max_air_height * 1000.0, c.max_up_velocity,
+        c.min_normal_alignment]
 
 
 func _evaluate_case() -> Dictionary:
@@ -304,6 +342,18 @@ func _evaluate_case() -> Dictionary:
     var spin_sum := 0.0
     var fall_sum := 0.0
     var fall_runs := 0
+    var impacts := 0
+    var rest_sum := 0.0
+    var rest_count := 0
+    var rest_max := -1.0
+    var wall_pen := 0.0
+    var tilt_wall_sum := 0.0
+    var tilt_wall_runs := 0
+    var tilt_after := 0.0
+    var air_eps := 0
+    var air_height := 0.0
+    var up_vel := 0.0
+    var alignment := 1.0
 
     for c in runs:
         rebound = maxf(rebound, c.energy_rebound)
@@ -323,6 +373,20 @@ func _evaluate_case() -> Dictionary:
             fall_runs += 1
         if c.anomaly:
             notes.append("run %d abnormal state at %.3f s" % [c.run_index, c.last_time])
+        impacts = maxi(impacts, c.wall_impacts)
+        for r in c.restitutions:
+            rest_sum += r
+            rest_count += 1
+        rest_max = maxf(rest_max, c.max_restitution)
+        wall_pen = maxf(wall_pen, c.max_wall_penetration)
+        if c.tilt_at_wall >= 0.0:
+            tilt_wall_sum += c.tilt_at_wall
+            tilt_wall_runs += 1
+        tilt_after = maxf(tilt_after, c.max_tilt_after_wall)
+        air_eps = maxi(air_eps, c.air_episodes)
+        air_height = maxf(air_height, c.max_air_height)
+        up_vel = maxf(up_vel, c.max_up_velocity)
+        alignment = minf(alignment, c.min_normal_alignment)
 
     # Repeatability: largest RPM gap to run 1 at the same step.
     var repeat_diff := 0.0
@@ -353,6 +417,19 @@ func _evaluate_case() -> Dictionary:
         notes.append("initial RPM off by %s" % _sci(rpm_error))
     if test.max_tensor_mismatch >= 0.0 and tensor > test.max_tensor_mismatch:
         notes.append("inertia tensor mismatch %s" % _sci(tensor))
+    if test.wall_enabled:
+        if impacts == 0:
+            notes.append("top never reached the wall")
+        if test.max_penetration_m >= 0.0 and wall_pen > test.max_penetration_m:
+            notes.append("wall penetration %.3f mm (limit %.3f mm)" % [
+                wall_pen * 1000.0, test.max_penetration_m * 1000.0])
+        var allowed: float = PhysicsStateReset.effective_wall_bounce(test) + test.max_restitution_excess
+        if test.max_restitution_excess >= 0.0 and rest_max > allowed:
+            notes.append("wall restitution %.4f above effective bounce %.3f + %.3f" % [
+                rest_max, PhysicsStateReset.effective_wall_bounce(test), test.max_restitution_excess])
+    if test.min_normal_alignment >= 0.0 and alignment < test.min_normal_alignment:
+        notes.append("contact normal off its surface normal: |cos| %.4f (limit %.4f)" % [
+            alignment, test.min_normal_alignment])
 
     if test.contact_bias >= 0.0:
         info.append("contact_bias %.3f" % test.contact_bias)
@@ -376,7 +453,14 @@ func _evaluate_case() -> Dictionary:
             test.top_friction, test.top_bounce, test.floor_friction, test.floor_bounce,
             PhysicsStateReset.effective_friction(test),
             PhysicsStateReset.effective_bounce(test),
-            test.physics_hz, str(test.gyroscopic_correction)],
+            test.physics_hz, str(test.gyroscopic_correction),
+            test.wall_friction, test.wall_bounce,
+            PhysicsStateReset.effective_wall_friction(test),
+            PhysicsStateReset.effective_wall_bounce(test),
+            impacts, rest_sum / rest_count if rest_count > 0 else -1.0, rest_max,
+            wall_pen * 1000.0,
+            tilt_wall_sum / tilt_wall_runs if tilt_wall_runs > 0 else -1.0,
+            tilt_after, air_eps, air_height * 1000.0, up_vel, alignment],
     }
 
 
@@ -422,7 +506,8 @@ func _summary_line(r: Dictionary) -> String:
     var notes := failures.duplicate()
     notes.append_array(r.info)
     return ("%s,%s,%.4f,%.6f,%.9f,%d,%.6f,%.9f,%s,%.4f,%s,%s,%.6f,"
-        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,%s") % (
+        + "%.4f,%.1f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%d,%s,"
+        + "%.3f,%.3f,%.3f,%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.5f,%.5f,%s") % (
         [test.test_id, status] + r.values + [CSVExporter.quote("; ".join(notes))])
 
 

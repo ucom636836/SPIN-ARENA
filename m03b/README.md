@@ -57,6 +57,10 @@ A negative limit in a case means "not checked".
 | First-step RPM matches the launch RPM | `initial_rpm_tolerance_ratio` |
 | Inertia tensor agrees with the engine's | `max_tensor_mismatch` |
 | Mean max tilt agrees with another case (convergence) | `reference_test_id`, `max_tilt_diff_deg` |
+| Wall cases: the top reaches the wall | `wall_enabled` |
+| Deepest wall penetration | `max_penetration_m` |
+| Wall restitution (centre-of-mass normal speed out / in) at most the effective wall bounce plus a margin, for impacts arriving at `min_restitution_speed_mps` or faster | `max_restitution_excess` |
+| Every contact normal lines up with its surface normal (floor +y, wall −x) | `min_normal_alignment` |
 | No abnormal state (non-finite values, runaway speed, falling through) | always |
 
 Effective contact material follows the Godot Physics rule
@@ -71,6 +75,7 @@ the effective values are written to the summary.
 | B0-02 | Layer 1, free motion: no gravity, floor or drag; 900 RPM plus a 5 rad/s transverse kick |
 | B0-03 | Layer 1, free motion at high spin: 9000 RPM plus a 50 rad/s transverse kick |
 | B0-C120, B0-C240, B0-C960 | Convergence series: B0-01 at 120 / 240 / 960 Hz, one run each, energy rise recorded but not judged |
+| B1-A01, B1-A02, B1-A03 | Wall impact, restitution study: wall bounce 0 / 0.05 / 0.10, wall friction 0.40. Launched 1 mm above the floor at 1.2 m/s toward a wall 55 mm away; the top slides on its tip and hits at about 1 m/s. 480 Hz, 5 runs |
 
 The contact baseline runs at 480 Hz, not the 120 Hz first proposed for
 M0.3-B, because the contact run only converges around 480–960 Hz (below).
@@ -153,7 +158,52 @@ Diagnostics added for this, per step: `attitude_residual_rad` and
 constant angular momentum); per run: `max_attitude_residual_rad` and
 `bias_energy_sum_j`. `contact_bias` sets the space's contact bias per case.
 
-The step length used by the gyroscopic integration is
-`1 / Engine.physics_ticks_per_second`, not `state.step`: right after the
-runner changes the rate, `state.step` can still hold the old one, which
-broke B0-02 when it ran after a 480 Hz case.
+## B1-A: wall impact
+
+Results (5 runs each, 480 Hz):
+
+| Case | Wall bounce | Measured restitution | Wall penetration | Energy rise |
+|---|---|---|---|---|
+| B1-A01 | 0 | 0.026 / 0.028 | 0.17 mm | 1.5e-5 |
+| B1-A02 | 0.05 | 0.050 | 0.14 mm | 1.1e-5 |
+| B1-A03 | 0.10 | 0.101 | 0.14 mm | 1.4e-5 |
+
+- Restitution follows the set bounce. At bounce 0 some 0.026 remains:
+  the impact also tilts the top, so the centre of mass moves a little
+  differently from the contact point.
+- The impact cuts the spin from 900 to about 590 RPM in one step. This
+  is Coulomb friction at the rim: μ·J·r / I_y = 0.4 · 0.05 · 0.025 /
+  1.56e-5 ≈ 32 rad/s, measured 31.9 rad/s.
+- After the impact the top tilts to about 30°, the body reaches the floor
+  at 0.17–0.19 s, and the spin falls below 60 RPM within 1 s. With bounce
+  0.10 the rim touches the floor 9 times in 0.07 s (rim chatter); the
+  whole top never leaves the floor (`air_episodes` 0).
+- Contact normals line up with their surfaces exactly (|cos| = 1.000).
+
+Slow secondary touches (the top drifting back to the wall at about
+0.03 m/s and resting there for 0.2 s) are logged as
+`wall_restitution_slow` and not judged: over such a contact the floor
+friction at the tip changes the centre-of-mass velocity more than the
+wall does.
+
+### Repeatability
+
+Two framework faults showed up here and are fixed:
+
+- **Old physics rate at launch.** A new `physics_ticks_per_second` takes
+  effect at the next frame, and one frame can hold many steps. The 3-step
+  hold could end inside the old-rate frame, so the first run after the
+  960 Hz case launched into a 1/960 s step. The hold now counts only
+  steps whose `delta` matches the case's rate. (This was also the real
+  cause of the B0-02 failure blamed on `state.step` earlier: the engine
+  really did run the old step.) The gyroscopic integration uses
+  `1 / Engine.physics_ticks_per_second`, which now always matches.
+- **Contacts kept between runs.** B1 launches 1 mm above the floor,
+  inside `contact_max_separation`. Between runs the top now waits at
+  `PhysicsStateReset.PARK` (2 m up) so every contact pair is dropped.
+
+What remains is engine-level: each B1 case splits into two outcomes,
+bit-identical within each, differing by at most 0.56 RPM and 0.06° from
+the moment body–floor, body–wall and tip–floor contacts first coexist.
+This points to the order the engine solves simultaneous contacts in,
+not to random noise. It stays inside the 1 RPM repeat limit.
