@@ -12,7 +12,14 @@ Details and data: `../docs/M1.4_RESULTS.md`.
   contact: further out, `r x p` about the origin moves by about 1e-6 of
   itself from single-precision positions alone.
 - Cases `A4-01` to `A4-07`, with `A4-C05` to `A4-C07` at twice the rate
-  for convergence. Impacts on the fillet at about 4 m/s need 1920 Hz.# SPIN ARENA M0.3-B Physics Tests
+  for convergence.
+- Time of impact (analytic arena and edge): when a part would reach the
+  surface within the step, every contact is solved at the pose of the
+  earliest such moment tau (centre moved by v tau, attitude turned freely
+  for tau), and the engine is given that step's blend of the motion before
+  and after the impact (`_hand_over_impact`); the true linear velocity is
+  put back at the start of the next step. A 4 m/s impact on the fillet now
+  converges at 960 Hz.# SPIN ARENA M0.3-B Physics Tests
 
 Automated physics test framework for SPIN ARENA M0.3-B. It runs each test
 case several times from an identical reset, records every physics step,

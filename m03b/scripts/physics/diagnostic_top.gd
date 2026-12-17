@@ -113,6 +113,15 @@ var arena_depth: float = 0.0
 var pair: TopContact = null
 # This step's attitude, as read at the start of the step (prepare_step).
 var _rot_now := Basis.IDENTITY
+# M1.4: an arena or edge impact at time tau into this step (-1 if none):
+# the motion before it and after it, so the engine's single step can be
+# given the blend (see finish_step); _lin_fix restores the true velocity
+# at the start of the next step.
+var _impact_tau: float = -1.0
+var _impact_v_pre := Vector3.ZERO
+var _impact_v_post := Vector3.ZERO
+var _impact_l_pre := Vector3.ZERO
+var _lin_fix := Vector3.ZERO
 var bias_energy_step_j: float = 0.0
 
 
@@ -293,6 +302,8 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
         _edge_contacts = []
         edge_max_shift = 0.0
         arena_depth = 0.0
+        _impact_tau = -1.0
+        _lin_fix = Vector3.ZERO
         _emit(state, _true_omega)
         if _use_gyroscopic():
             _hand_over_step(state, rot0)
@@ -313,6 +324,10 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 # and take the arena or straight-edge contacts. TopContact may call it for
 # the other top from this top's callback.
 func prepare_step(state: PhysicsDirectBodyState3D) -> void:
+    if _lin_fix != Vector3.ZERO:
+        state.linear_velocity += _lin_fix
+        _lin_fix = Vector3.ZERO
+    _impact_tau = -1.0
     step_index += 1
     time_s += _step_seconds()
 
@@ -384,7 +399,49 @@ func finish_step(state: PhysicsDirectBodyState3D) -> void:
         if pair != null:
             _momentum += drag * _step_seconds()
             _true_omega = _world_inverse(rot_now) * _momentum
-        _hand_over_step(state, rot_now)
+        if _impact_tau >= 0.0:
+            _hand_over_impact(state, rot_now)
+        else:
+            _hand_over_step(state, rot_now)
+
+
+# M1.4: the step with an impact at time tau into it. The engine moves the
+# top through the whole step with the velocities it is given, but the top
+# moved with the old ones until the impact: give it the blend, the old
+# motion for tau and the new for the rest, and put the new velocity back
+# at the start of the next step (_lin_fix). Without it the first impact
+# on the fillet matches at every rate, yet the top leaves it 0.7 deg
+# further tilted at 960 Hz than at 1920 Hz.
+func _hand_over_impact(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
+    var h: float = _step_seconds()
+    var tau: float = clampf(_impact_tau, 0.0, h)
+    var v_post: Vector3 = state.linear_velocity
+    var v_set: Vector3 = v_post + (_impact_v_pre - _impact_v_post) * (tau / h)
+    state.linear_velocity = v_set
+    _lin_fix = v_post - v_set
+    var r_mid: Basis = (_free_turn(rot, _impact_l_pre, tau) * rot).orthonormalized()
+    var r_end: Basis = (_free_turn(r_mid, _momentum, h - tau) * r_mid).orthonormalized()
+    var q: Quaternion = (r_end * rot.transposed()).get_rotation_quaternion()
+    var angle: float = q.get_angle()
+    if angle < 1e-12:
+        _given_omega = Vector3.ZERO
+    else:
+        var rot_axis: Vector3 = q.get_axis().normalized()
+        var expected: float = ((_world_inverse(rot) * _impact_l_pre) * tau
+            + (_world_inverse(r_mid) * _momentum) * (h - tau)).dot(rot_axis)
+        angle += TAU * roundf((expected - angle) / TAU)
+        _given_omega = rot_axis * (angle / h)
+    state.angular_velocity = _given_omega
+
+
+# Exact torque-free turn of the symmetric top over dt (see _step_omega).
+func _free_turn(rot: Basis, l: Vector3, dt: float) -> Basis:
+    var l_len: float = l.length()
+    if l_len < 1e-12 or dt <= 0.0:
+        return Basis.IDENTITY
+    var precession := Basis(l / l_len, l_len / inertia.x * dt)
+    var roll := Basis(rot.y, (1.0 / inertia.y - 1.0 / inertia.x) * l.dot(rot.y) * dt)
+    return precession * roll
 
 
 func world_inverse(rot: Basis) -> Basis:
@@ -523,24 +580,48 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     var gyro: bool = _use_gyroscopic()
     var w: Vector3 = _step_omega(rot, _momentum) if gyro else _true_omega
     var dl := Vector3.ZERO
+    var v_start: Vector3 = v
+    var l_start: Vector3 = _momentum
 
-    var parts: Array = [
-        ["tip", origin + axis * TIP_RADIUS, TIP_RADIUS, 0.0, true],
-        ["body", origin + axis * BODY_Y, RADIUS, HEIGHT * 0.5, false],
-    ]
-    if mass_model == "parts":
-        parts.append(["body", origin + axis * weight_y, WEIGHT_RADIUS,
-            WEIGHT_HEIGHT * 0.5, false])
+    var parts: Array = _edge_parts(origin, axis)
+
+    # M1.4: a part that reaches the surface within this step meets it
+    # partway through, somewhere else along a curved surface (4 m/s at
+    # 960 Hz is 4 mm along the 30 mm fillet, 3 deg of normal). Find the
+    # earliest such impact and solve every contact at the pose of that
+    # moment: the top moved on by v and turned freely with its angular
+    # momentum for tau. finish_step then gives the engine the blend of the
+    # motion before and after it (_hand_over_impact).
+    var tau_min: float = -1.0
+    if gyro:
+        for p in parts:
+            var hit0: Dictionary = _part_deepest(p[1], axis, p)
+            if hit0.is_empty():
+                continue
+            var s0: float = -float(hit0.depth)
+            if s0 <= CONTACT_GAP:
+                continue
+            var vn0: float = (v + w.cross(hit0.point - com)).dot(hit0.normal)
+            if vn0 < 0.0 and vn0 * h < -s0:
+                var t0: float = s0 / -vn0
+                if tau_min < 0.0 or t0 < tau_min:
+                    tau_min = t0
+    var rot_s: Basis = rot
+    var com_s: Vector3 = com
+    if tau_min >= 0.0:
+        rot_s = (_free_turn(rot, _momentum, tau_min) * rot).orthonormalized()
+        com_s = com + v * tau_min
+        inv_i = _world_inverse(rot_s)
+        w = _step_omega(rot_s, _momentum)
+        parts = _edge_parts(com_s - rot_s * center_of_mass, rot_s.y)
 
     var rows: Array[Dictionary] = []
     for p in parts:
-        var hit: Dictionary
-        if arena != null:
-            hit = _arena_deepest(p[1], axis, p[2], p[3], p[4])
-        else:
-            hit = _edge_deepest(p[1], axis, p[2], p[3], p[4])
+        var hit: Dictionary = _part_deepest(p[1], rot_s.y, p)
         if hit.is_empty():
             continue
+        var com_hit: Vector3 = com_s
+        var row_tau: float = tau_min
         var piece: String = hit.get("piece", "edge")
         var mu: float = edge_friction
         var bounce: float = edge_bounce
@@ -551,7 +632,7 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         # acts on a part that would reach the surface within this step.
         var sep: float = -float(hit.depth)
         var n: Vector3 = hit.normal
-        var r: Vector3 = hit.point - com
+        var r: Vector3 = hit.point - com_hit
         var vp: Vector3 = v + w.cross(r)
         var vn: float = vp.dot(n)
         var target: float = 0.0
@@ -575,7 +656,8 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         var kn: float = 1.0 / MASS + n.dot((inv_i * r.cross(n)).cross(r))
         rows.append({"part": p[0], "point": hit.point, "depth": hit.depth,
             "n": n, "r": r, "sep": sep, "target": target, "kn": kn,
-            "v0": vp, "jn": 0.0, "jt": Vector3.ZERO, "piece": piece, "mu": mu})
+            "v0": vp, "jn": 0.0, "jt": Vector3.ZERO, "piece": piece, "mu": mu,
+            "tau": row_tau})
     if rows.is_empty():
         return
 
@@ -589,7 +671,7 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             c.jn = jn
             v += j / MASS
             dl += r.cross(j)
-            w = _step_omega(rot, _momentum + dl) if gyro else w + inv_i * r.cross(j)
+            w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(j)
 
             if c.mu <= 0.0:
                 continue
@@ -608,12 +690,21 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             c.jt = jt
             v += j / MASS
             dl += r.cross(j)
-            w = _step_omega(rot, _momentum + dl) if gyro else w + inv_i * r.cross(j)
+            w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(j)
 
     state.linear_velocity = v
     if gyro:
         _momentum += dl
-        _true_omega = inv_i * _momentum
+        _true_omega = _world_inverse(rot) * _momentum
+        # The earliest impact this step that the solver acted on.
+        for c in rows:
+            if c.tau >= 0.0 and (c.jn > 0.0 or c.jt != Vector3.ZERO):
+                if _impact_tau < 0.0 or c.tau < _impact_tau:
+                    _impact_tau = c.tau
+        if _impact_tau >= 0.0:
+            _impact_v_pre = v_start
+            _impact_v_post = v
+            _impact_l_pre = l_start
     else:
         _true_omega = w
         state.angular_velocity = w
@@ -655,6 +746,25 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
 # the tip's). For a disc, iterate "support along the outward normal at the
 # support point" from several starts in the vertical plane through the
 # disc's centre (straight down to straight out) and keep the deepest.
+# Parts for the arena or edge contact: [name, centre, radius, half height,
+# sphere, height of the centre above the origin along the axis].
+func _edge_parts(origin: Vector3, axis: Vector3) -> Array:
+    var parts: Array = [
+        ["tip", origin + axis * TIP_RADIUS, TIP_RADIUS, 0.0, true, TIP_RADIUS],
+        ["body", origin + axis * BODY_Y, RADIUS, HEIGHT * 0.5, false, BODY_Y],
+    ]
+    if mass_model == "parts":
+        parts.append(["body", origin + axis * weight_y, WEIGHT_RADIUS,
+            WEIGHT_HEIGHT * 0.5, false, weight_y])
+    return parts
+
+
+func _part_deepest(center: Vector3, axis: Vector3, p: Array) -> Dictionary:
+    if arena != null:
+        return _arena_deepest(center, axis, p[2], p[3], p[4])
+    return _edge_deepest(center, axis, p[2], p[3], p[4])
+
+
 func _arena_deepest(center: Vector3, axis: Vector3, radius: float,
         half_h: float, sphere: bool) -> Dictionary:
     if sphere:

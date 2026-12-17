@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1")
 test_id = "A4-06"
-description = "M1.4: as A1-07 at 5 m/s launch speed (about 4.1 m/s into the fillet), at twice A4-05's rate: at the base rate the top moves 4 mm along the curved fillet within one step and the outcome is not converged (max tilt 87.5 deg against 50 deg). Converged against A4-C06 at twice this rate."
+description = "M1.4: as A1-07 at 5 m/s launch speed (about 4.1 m/s into the fillet). The top moves 4 mm along the curved fillet within one step: the contact is taken at the predicted time of impact and the step is given the motion before and after it. Converged against A4-C06 at twice the rate."
 launch_rpm = 900.0
 launch_tilt_deg = 4.0
 start_height_m = 0.001
@@ -24,7 +24,7 @@ edge_friction = 0.4
 edge_bounce = 0.05
 repeats = 3
 max_duration_s = 3.0
-physics_hz = 960
+physics_hz = 480
 gravity_enabled = true
 gyroscopic_correction = true
 air_drag_coefficient = 1.5e-11
