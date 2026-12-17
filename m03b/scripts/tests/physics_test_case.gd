@@ -53,6 +53,29 @@ extends Resource
 # Launch point (x, z) from the arena's centre; the top starts
 # start_height_m above the floor there.
 @export var launch_offset_m: Vector2 = Vector2.ZERO
+@export_group("Second top")
+# M1.2: a second, identical top in the same world. Its runs are judged on
+# their own against a copy of this case with the top2_* launch (test_id
+# "<id>-T2"); the checks below compare the two tops.
+@export var top2_enabled: bool = false
+# Signed: negative spins the second top the other way.
+@export var top2_launch_rpm: float = 900.0
+@export var top2_launch_tilt_deg: float = 4.0
+@export var top2_launch_offset_m: Vector2 = Vector2.ZERO
+@export var top2_launch_linear_velocity: Vector3 = Vector3.ZERO
+# Fail if the two tops ever touch (M1.2 is free motion only).
+@export var forbid_top_contact: bool = true
+# The second top is the first one's image under a symmetry of the arena
+# (rotation about the centre, or mirror with opposite spin): its RPM and
+# tilt must follow the first top's within these, step by step. -1 skips.
+@export var max_symmetry_rpm_diff: float = -1.0
+@export var max_symmetry_tilt_diff_deg: float = -1.0
+# The first top must follow its run in this single-top case step by step
+# (the second top's presence changes nothing): largest RPM and tilt gaps.
+@export var independent_of_test_id: String = ""
+@export var max_independence_diff: float = 0.0
+
+@export_group("Walls")
 @export var wall_enabled: bool = false
 @export var wall_x_m: float = 0.08
 @export var wall_friction: float = 1.0

@@ -570,3 +570,19 @@ Details and data: `../docs/M1.1_RESULTS.md`.
   offset) is checked against 2 pi sqrt((R_dish - tip radius) / g), the
   fast-spin limit.
 - Cases `A1-01` to `A1-08`.
+
+## M1.2 (two tops, free motion)
+
+Details and data: `../docs/M1.2_RESULTS.md`.
+
+- A second top (`DiagnosticTop2`) is parked apart and launched when a case
+  sets `top2_enabled`, from the `top2_*` launch fields (`top2_launch_rpm`
+  is signed). Both tops share `PhysicsStateReset.configure_top`.
+- The second top's runs are judged against a copy of the case with its
+  own launch (`PhysicsStateReset.second_top_case`) and reported as
+  `<id>-T2`, in the summary and the per-run folders.
+- Two-top checks: `forbid_top_contact`; `max_symmetry_rpm_diff` and
+  `max_symmetry_tilt_diff_deg` (the second top as the first one's image,
+  step by step); `independent_of_test_id` with `max_independence_diff`
+  (the first top against the same top alone).
+- Cases `A2-00` to `A2-04`.

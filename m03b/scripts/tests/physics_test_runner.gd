@@ -56,6 +56,12 @@ var hold_steps: int = 0
 var auto_quit: bool = false
 
 var top: DiagnosticTop
+# M1.2 second top, parked unless the case enables it; judged against
+# test2 (PhysicsStateReset.second_top_case).
+var top2: DiagnosticTop
+var test2: PhysicsTestCase
+var collector2: DiagnosticCollector
+var case_runs2: Array[DiagnosticCollector] = []
 var floor_body: StaticBody3D
 var floor_shape: CollisionShape3D
 var wall_body: StaticBody3D
@@ -174,6 +180,10 @@ func _build_world() -> void:
     top = DiagnosticTop.new()
     top.name = "DiagnosticTop"
     add_child(top)
+    top2 = DiagnosticTop.new()
+    top2.name = "DiagnosticTop2"
+    add_child(top2)
+    top2.hold(PhysicsStateReset.PARK2)
 
     var ui := CanvasLayer.new()
     add_child(ui)
@@ -266,6 +276,8 @@ func _start_case() -> void:
         return
     run = 0
     case_runs = []
+    case_runs2 = []
+    test2 = PhysicsStateReset.second_top_case(test) if test.top2_enabled else null
     _start_run()
 
 
@@ -273,8 +285,13 @@ func _start_run() -> void:
     collector = DiagnosticCollector.new()
     collector.begin(_current(), run + 1)
     top.collector = collector
+    collector2 = null
+    if test2 != null:
+        collector2 = DiagnosticCollector.new()
+        collector2.begin(test2, run + 1)
+    top2.collector = collector2
     PhysicsStateReset.reset(_current(), top, floor_body, floor_shape,
-        wall_body, wall_shape, edge_body)
+        wall_body, wall_shape, edge_body, top2)
     hold_steps = 0
     phase = "hold"
 
@@ -294,6 +311,8 @@ func _physics_process(delta: float) -> void:
             hold_steps += 1
             if hold_steps >= HOLD_STEPS:
                 PhysicsStateReset.launch(_current(), top)
+                if test2 != null:
+                    PhysicsStateReset.launch_second(_current(), top2)
                 phase = "run"
         "run":
             if top.active:
@@ -305,7 +324,7 @@ func _physics_process(delta: float) -> void:
 
 func _end_reason() -> String:
     var test := _current()
-    if collector.anomaly:
+    if collector.anomaly or (collector2 != null and collector2.anomaly):
         return "abnormal"
     if collector.last_time >= test.max_duration_s:
         return "max_duration"
@@ -318,15 +337,64 @@ func _end_reason() -> String:
 func _end_run(reason: String) -> void:
     top.collector = null
     top.hold(PhysicsStateReset.PARK)
+    top2.collector = null
+    top2.hold(PhysicsStateReset.PARK2)
     exporter.write_run(collector)
     run_lines.append(_run_line(collector, reason))
     case_runs.append(collector)
+    if collector2 != null:
+        exporter.write_run(collector2)
+        run_lines.append(_run_line(collector2, reason))
+        case_runs2.append(collector2)
     run += 1
     if run < _current().repeats:
         _start_run()
     else:
-        case_results.append(_evaluate_case())
+        var r1 := _evaluate_case(_current(), case_runs)
+        if test2 != null:
+            _check_two_tops(_current(), r1)
+            case_results.append(r1)
+            case_results.append(_evaluate_case(test2, case_runs2))
+        else:
+            case_results.append(r1)
         _next_case()
+
+
+# M1.2 checks between the two tops of a case: no contact between them,
+# and the second top as the first one's symmetric image, step by step.
+func _check_two_tops(test: PhysicsTestCase, r: Dictionary) -> void:
+    var failures: PackedStringArray = r.failures
+    var info: PackedStringArray = r.info
+    var touched := -1.0
+    for c in case_runs + case_runs2:
+        if c.first_top_contact >= 0.0 and (touched < 0.0 or c.first_top_contact < touched):
+            touched = c.first_top_contact
+    if touched >= 0.0:
+        var text := "tops touched at %.4f s" % touched
+        if test.forbid_top_contact:
+            failures.append(text)
+        else:
+            info.append(text)
+    else:
+        info.append("tops never touched")
+    var rpm_gap := 0.0
+    var tilt_gap := 0.0
+    for i in mini(case_runs.size(), case_runs2.size()):
+        var a: DiagnosticCollector = case_runs[i]
+        var b: DiagnosticCollector = case_runs2[i]
+        for k in mini(a.rpm_series.size(), b.rpm_series.size()):
+            rpm_gap = maxf(rpm_gap, absf(a.rpm_series[k] - b.rpm_series[k]))
+            tilt_gap = maxf(tilt_gap, absf(a.tilt_series[k] - b.tilt_series[k]))
+    if test.max_symmetry_rpm_diff >= 0.0 or test.max_symmetry_tilt_diff_deg >= 0.0:
+        var text := "symmetry: RPM gap %s, tilt gap %s deg" % [_sci(rpm_gap), _sci(tilt_gap)]
+        if (test.max_symmetry_rpm_diff >= 0.0 and rpm_gap > test.max_symmetry_rpm_diff) \
+                or (test.max_symmetry_tilt_diff_deg >= 0.0 and tilt_gap > test.max_symmetry_tilt_diff_deg):
+            failures.append(text + " (limits %s, %s)" % [
+                _sci(test.max_symmetry_rpm_diff), _sci(test.max_symmetry_tilt_diff_deg)])
+        else:
+            info.append(text)
+    r.failures = failures
+    r.info = info
 
 
 func _next_case() -> void:
@@ -402,9 +470,7 @@ func _run_line(c: DiagnosticCollector, reason: String) -> String:
         c.min_normal_alignment]
 
 
-func _evaluate_case() -> Dictionary:
-    var test := _current()
-    var runs := case_runs
+func _evaluate_case(test: PhysicsTestCase, runs: Array[DiagnosticCollector]) -> Dictionary:
     var notes := PackedStringArray()   # failed checks
     var info := PackedStringArray()    # remarks that do not fail the case
 
@@ -651,6 +717,9 @@ func _evaluate_case() -> Dictionary:
         "failures": notes,
         "info": info,
         "mean_max_tilt": tilt_sum / n,
+        # Run 1, for M1.2's independence check.
+        "rpm_series": runs[0].rpm_series,
+        "tilt_series": runs[0].tilt_series,
         # Summary columns between status and notes, in header order.
         "values": [
             tilt_sum / n,
@@ -687,6 +756,8 @@ func _check_references() -> void:
         by_id[r.test.test_id] = r
     for r in case_results:
         var test: PhysicsTestCase = r.test
+        if not r.has("invalid") and not test.independent_of_test_id.is_empty():
+            _check_independence(r, by_id.get(test.independent_of_test_id, {}))
         if r.has("invalid") or test.reference_test_id.is_empty():
             continue
         # Packed arrays are values in a Dictionary: edit a copy, store it back.
@@ -705,6 +776,33 @@ func _check_references() -> void:
                 info.append(text)
         r.failures = failures
         r.info = info
+
+
+# M1.2: the first top of a two-top case against the same top alone.
+func _check_independence(r: Dictionary, ref: Dictionary) -> void:
+    var test: PhysicsTestCase = r.test
+    var failures: PackedStringArray = r.failures
+    var info: PackedStringArray = r.info
+    if ref.is_empty() or ref.has("invalid"):
+        failures.append("independence reference %s was not run" % test.independent_of_test_id)
+    else:
+        var a: PackedFloat64Array = r.rpm_series
+        var b: PackedFloat64Array = ref.rpm_series
+        var at: PackedFloat64Array = r.tilt_series
+        var bt: PackedFloat64Array = ref.tilt_series
+        var gap := 0.0
+        for k in mini(a.size(), b.size()):
+            gap = maxf(gap, maxf(absf(a[k] - b[k]), absf(at[k] - bt[k])))
+        var text := "vs %s alone: largest RPM or tilt gap %s over %d steps" % [
+            test.independent_of_test_id, _sci(gap), mini(a.size(), b.size())]
+        if a.size() != b.size():
+            text += " (lengths %d and %d)" % [a.size(), b.size()]
+        if gap > test.max_independence_diff or a.size() != b.size():
+            failures.append(text + ", limit %s" % _sci(test.max_independence_diff))
+        else:
+            info.append(text)
+    r.failures = failures
+    r.info = info
 
 
 func _summary_line(r: Dictionary) -> String:

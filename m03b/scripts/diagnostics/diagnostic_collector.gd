@@ -126,6 +126,11 @@ var _wall_v_before: float = 0.0
 # M1.1 dish oscillation: times the horizontal velocity along the launch
 # offset changes sign (turning points), after the landing.
 var _osc_times: Array[float] = []
+# M1.2: steps with a contact against the other top, and the tilt per step
+# (with rpm_series, for the symmetry and independence checks).
+var top_contact_steps: int = 0
+var first_top_contact: float = -1.0
+var tilt_series := PackedFloat64Array()
 var _osc_prev: float = 0.0
 
 
@@ -150,7 +155,11 @@ func record(s: Dictionary) -> void:
     var edge_lift: float = 0.0
     var first_of := {}
     var arena: ArenaProfile = ArenaProfile.from_test(test) if test.arena_enabled else null
+    var touching_top: bool = false
     for c in s.contacts:
+        if String(c.other).begins_with("diagnostictop"):
+            touching_top = true
+            continue
         var pair: String = c.part + "_" + c.other
         pairs[pair] = pairs.get(pair, 0) + 1
         if not first_of.has(pair):
@@ -361,6 +370,12 @@ func record(s: Dictionary) -> void:
     last_rpm = s.rpm
     last_tilt = s.tilt
     rpm_series.append(s.rpm)
+    tilt_series.append(s.tilt)
+    if touching_top:
+        top_contact_steps += 1
+        if first_top_contact < 0.0:
+            first_top_contact = t
+            _event(s, "top_contact_begin", "top_top", "", "", "", "", e)
     _prev_e = e
     _prev_lin_vel = lin_vel
     _prev_pairs = pairs
