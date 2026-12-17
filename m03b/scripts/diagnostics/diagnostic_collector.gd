@@ -129,6 +129,14 @@ var _osc_times: Array[float] = []
 # M1.2: steps with a contact against the other top, and the tilt per step
 # (with rpm_series, for the symmetry and independence checks).
 var top_contact_steps: int = 0
+# M1.4: deepest overlap between the two tops, from the separation each
+# step starts with (so it is the result of the step before), and the
+# fastest approach of the two tops at a contact.
+var max_top_penetration: float = 0.0
+var max_top_impact_speed: float = 0.0
+# Index (into the *_series arrays) of the last sample in contact with the
+# other top, -1 if never.
+var last_top_contact_index: int = -1
 var first_top_contact: float = -1.0
 var tilt_series := PackedFloat64Array()
 # M1.3: per-step state for the two-top system totals (runner).
@@ -165,6 +173,10 @@ func record(s: Dictionary) -> void:
     for c in s.contacts:
         if String(c.other).begins_with("diagnostictop"):
             touching_top = true
+            max_top_penetration = maxf(max_top_penetration, -float(c.get("separation", 0.0)))
+            var vrel: Vector3 = c.get("velocity", Vector3.ZERO)
+            var nrm: Vector3 = c.get("normal", Vector3.ZERO)
+            max_top_impact_speed = maxf(max_top_impact_speed, -vrel.dot(nrm))
             continue
         var pair: String = c.part + "_" + c.other
         pairs[pair] = pairs.get(pair, 0) + 1
@@ -384,6 +396,7 @@ func record(s: Dictionary) -> void:
     energy_corr_series.append(e)
     if touching_top:
         top_contact_steps += 1
+        last_top_contact_index = vel_series.size() - 1
         if first_top_contact < 0.0:
             first_top_contact = t
             _event(s, "top_contact_begin", "top_top", "", "", "", "", e)

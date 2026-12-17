@@ -561,6 +561,12 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         # 0.1 mm moved m g 0.1 mm of potential energy with no work done).
         if sep > CONTACT_GAP:
             target = -sep / h
+            # M1.4: a part fast enough to reach the surface within this
+            # step hits it during the step, so it bounces now (otherwise
+            # it would only arrive at rest and the bounce would be lost);
+            # it stops short by at most the gap it had.
+            if bounce > 0.0 and vn < -EDGE_BOUNCE_THRESHOLD and vn * h < -sep:
+                target = maxf(target, -bounce * vn)
         elif vn < -EDGE_BOUNCE_THRESHOLD:
             target = -bounce * vn
         # The engine adds this step's gravity after the callback, so the

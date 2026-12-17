@@ -94,6 +94,8 @@ extends Resource
 # The first top's |RPM| at the end of each run must match this within
 # max_final_rpm_error (a collision's spin change from Coulomb friction).
 @export var expected_final_rpm: float = -1.0
+# M1.4: deepest overlap allowed between the two tops (TopContact). -1 off.
+@export var max_top_penetration_m: float = -1.0
 @export var max_final_rpm_error: float = 0.5
 
 @export_group("Walls")

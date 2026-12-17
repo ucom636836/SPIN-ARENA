@@ -105,6 +105,9 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
             var target: float = 0.0
             if sep > DiagnosticTop.CONTACT_GAP:
                 target = -sep / h
+                # Meeting within this step: bounce now (see _solve_edge).
+                if bounce > 0.0 and vn < -DiagnosticTop.EDGE_BOUNCE_THRESHOLD and vn * h < -sep:
+                    target = maxf(target, -bounce * vn)
             elif vn < -DiagnosticTop.EDGE_BOUNCE_THRESHOLD:
                 target = -bounce * vn
             # Far apart and not approaching fast enough to meet this step.

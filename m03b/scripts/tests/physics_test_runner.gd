@@ -782,11 +782,15 @@ func _check_references() -> void:
 # M1.3: totals of the two-top system per step, run by run. Linear
 # momentum m (v1 + v2); angular momentum about the origin, orbital
 # m (c x v) plus each top's own L; raw total energy.
+const SYSTEM_L_TAIL_STEPS: int = 10
+
+
 func _check_system(test: PhysicsTestCase, failures: PackedStringArray,
         info: PackedStringArray) -> void:
     var want_any: bool = (test.max_system_momentum_drift >= 0.0
         or test.max_system_angular_drift >= 0.0 or test.max_system_energy_rise >= 0.0
-        or test.expected_top_restitution >= 0.0 or test.expected_final_rpm >= 0.0)
+        or test.expected_top_restitution >= 0.0 or test.expected_final_rpm >= 0.0
+        or test.max_top_penetration_m >= 0.0)
     if not want_any:
         return
     var m: float = DiagnosticTop.MASS
@@ -814,12 +818,21 @@ func _check_system(test: PhysicsTestCase, failures: PackedStringArray,
         var e_min: float = e0
         var c0: float = a.energy_corr_series[0] + b.energy_corr_series[0]
         var c_min: float = c0
+        # Angular momentum about the origin is judged up to a little after
+        # the last contact between the tops: once they fly apart, r x p of
+        # each grows with the distance and the stored single-precision
+        # positions alone move the sum by about 1e-6 of it (M1.4, T4-D).
+        var l_end: int = n
+        var last: int = maxi(a.last_top_contact_index, b.last_top_contact_index)
+        if last >= 0:
+            l_end = mini(n, last + 1 + SYSTEM_L_TAIL_STEPS)
         for k in n:
             var p: Vector3 = m * (a.vel_series[k] + b.vel_series[k])
             var l: Vector3 = (m * a.com_series[k].cross(a.vel_series[k]) + a.mom_series[k]
                 + m * b.com_series[k].cross(b.vel_series[k]) + b.mom_series[k])
             p_drift = maxf(p_drift, (p - p0).length() / p_scale)
-            l_drift = maxf(l_drift, (l - l0).length() / l_scale)
+            if k < l_end:
+                l_drift = maxf(l_drift, (l - l0).length() / l_scale)
             var e: float = a.energy_series[k] + b.energy_series[k]
             var ec: float = a.energy_corr_series[k] + b.energy_corr_series[k]
             e_min = minf(e_min, e)
@@ -848,6 +861,17 @@ func _check_system(test: PhysicsTestCase, failures: PackedStringArray,
         var text := "%s %s" % [c[0], _sci(c[1])]
         if c[1] > c[2]:
             failures.append(text + " (limit %s)" % _sci(c[2]))
+        else:
+            info.append(text)
+    if test.max_top_penetration_m >= 0.0:
+        var pen := 0.0
+        var speed := 0.0
+        for c in case_runs:
+            pen = maxf(pen, c.max_top_penetration)
+            speed = maxf(speed, c.max_top_impact_speed)
+        var text := "top-top penetration %.4f mm at up to %.2f m/s" % [pen * 1000.0, speed]
+        if pen > test.max_top_penetration_m:
+            failures.append(text + " (limit %.4f mm)" % (test.max_top_penetration_m * 1000.0))
         else:
             info.append(text)
     if test.expected_final_rpm >= 0.0:

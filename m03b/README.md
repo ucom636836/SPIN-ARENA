@@ -1,4 +1,18 @@
-# SPIN ARENA M0.3-B Physics Tests
+
+## M1.4 (high-speed collisions)
+
+Details and data: `../docs/M1.4_RESULTS.md`.
+
+- A part that would reach the surface within the step bounces in that
+  step (target `-bounce * vn`, stopping short by at most its gap) when
+  the restitution is above zero; before, it arrived at rest and the bounce
+  was lost. Applies to `TopContact` and the analytic arena and edge.
+- `max_top_penetration_m`: deepest overlap between the two tops.
+- The system angular momentum check stops 10 steps after the tops' last
+  contact: further out, `r x p` about the origin moves by about 1e-6 of
+  itself from single-precision positions alone.
+- Cases `A4-01` to `A4-07`, with `A4-C05` to `A4-C07` at twice the rate
+  for convergence. Impacts on the fillet at about 4 m/s need 1920 Hz.# SPIN ARENA M0.3-B Physics Tests
 
 Automated physics test framework for SPIN ARENA M0.3-B. It runs each test
 case several times from an identical reset, records every physics step,
