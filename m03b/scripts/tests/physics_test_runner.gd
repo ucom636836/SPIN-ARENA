@@ -62,6 +62,9 @@ var top2: DiagnosticTop
 var test2: PhysicsTestCase
 var collector2: DiagnosticCollector
 var case_runs2: Array[DiagnosticCollector] = []
+# M1.5: the battle judge of the current run, and those of the case's runs.
+var judge: BattleJudge = null
+var case_battles: Array = []
 var floor_body: StaticBody3D
 var floor_shape: CollisionShape3D
 var wall_body: StaticBody3D
@@ -277,6 +280,7 @@ func _start_case() -> void:
     run = 0
     case_runs = []
     case_runs2 = []
+    case_battles = []
     test2 = PhysicsStateReset.second_top_case(test) if test.top2_enabled else null
     _start_run()
 
@@ -290,6 +294,13 @@ func _start_run() -> void:
         collector2 = DiagnosticCollector.new()
         collector2.begin(test2, run + 1)
     top2.collector = collector2
+    judge = null
+    if collector2 != null and _current().battle_enabled:
+        judge = BattleJudge.new(_current())
+        collector.judge = judge
+        collector.judge_slot = 1
+        collector2.judge = judge
+        collector2.judge_slot = 2
     PhysicsStateReset.reset(_current(), top, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, top2)
     hold_steps = 0
@@ -326,6 +337,8 @@ func _end_reason() -> String:
     var test := _current()
     if collector.anomaly or (collector2 != null and collector2.anomaly):
         return "abnormal"
+    if judge != null and judge.finished():
+        return "battle_end"
     if collector.last_time >= test.max_duration_s:
         return "max_duration"
     if (test.stop_rpm > 0.0 and collector.last_time > 1.0
@@ -346,6 +359,8 @@ func _end_run(reason: String) -> void:
         exporter.write_run(collector2)
         run_lines.append(_run_line(collector2, reason))
         case_runs2.append(collector2)
+    if judge != null:
+        case_battles.append(judge)
     run += 1
     if run < _current().repeats:
         _start_run()
@@ -378,6 +393,7 @@ func _check_two_tops(test: PhysicsTestCase, r: Dictionary) -> void:
     else:
         info.append("tops never touched")
     _check_system(test, failures, info)
+    _check_battle(test, failures, info)
     var rpm_gap := 0.0
     var tilt_gap := 0.0
     for i in mini(case_runs.size(), case_runs2.size()):
@@ -783,6 +799,33 @@ func _check_references() -> void:
 # momentum m (v1 + v2); angular momentum about the origin, orbital
 # m (c x v) plus each top's own L; raw total energy.
 const SYSTEM_L_TAIL_STEPS: int = 10
+
+
+# M1.5: every run of a battle case must end with the same result at the
+# same step (the simulation is deterministic), and match the expected
+# winner and reason when the case gives them.
+func _check_battle(test: PhysicsTestCase, failures: PackedStringArray,
+        info: PackedStringArray) -> void:
+    if not test.battle_enabled:
+        return
+    if case_battles.is_empty():
+        failures.append("battle: no runs")
+        return
+    var first: BattleJudge = case_battles[0]
+    if not first.finished():
+        failures.append("battle not decided within the run")
+        return
+    info.append("battle: " + first.summary())
+    for j in case_battles:
+        var b: BattleJudge = j
+        if not b.finished() or b.winner != first.winner or b.reason != first.reason \
+                or b.end_step != first.end_step:
+            failures.append("battle not reproducible: " + b.summary())
+            break
+    if test.expected_winner >= 0 and first.winner != test.expected_winner:
+        failures.append("battle winner %d, expected %d" % [first.winner, test.expected_winner])
+    if not test.expected_battle_reason.is_empty() and first.reason != test.expected_battle_reason:
+        failures.append("battle reason %s, expected %s" % [first.reason, test.expected_battle_reason])
 
 
 func _check_system(test: PhysicsTestCase, failures: PackedStringArray,

@@ -31,6 +31,22 @@ impact), B2 (launch RPM), B3 (centre of mass).
 Conclusions, plan checklist, known limits and recommendations for M1 are
 in `VALIDATION_REPORT.md` (Traditional Chinese).
 
+## M1.5 (battle state and result)
+
+Details and data: `../docs/M1.5_RESULTS.md`.
+
+- `battle_enabled` judges a two-top case as a battle (`BattleJudge`,
+  `scripts/battle/battle_judge.gd`) from measured state only. Once both
+  tops' samples of a step are in, a top has lost when its body has stayed
+  on the floor for `battle_fall_hold_s` (fall) or its spin is below
+  `battle_stop_rpm` (spin_out). The first such step ends the run: the
+  other top wins, or it is a draw if both lost there; reaching
+  `battle_time_limit_s` is a draw (time_limit). No ring-out: the arena
+  wall keeps the tops in.
+- Every run of a battle case must end with the same result at the same
+  step; `expected_winner` (0 draw, 1, 2) and `expected_battle_reason`
+  check the result.
+- Cases `A5-01` to `A5-05`.
 ## Run
 
 Headless (quits when done; exit code 0 = all PASS and no regression,

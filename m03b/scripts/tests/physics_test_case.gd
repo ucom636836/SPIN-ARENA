@@ -96,6 +96,20 @@ extends Resource
 @export var expected_final_rpm: float = -1.0
 # M1.4: deepest overlap allowed between the two tops (TopContact). -1 off.
 @export var max_top_penetration_m: float = -1.0
+
+@export_group("Battle")
+# M1.5: judge the two tops as a battle (BattleJudge) and end the run when
+# it is decided. A top loses when its body stays on the floor for
+# battle_fall_hold_s, or its spin drops below battle_stop_rpm; reaching
+# battle_time_limit_s with both still in is a draw.
+@export var battle_enabled: bool = false
+@export var battle_time_limit_s: float = 60.0
+@export var battle_stop_rpm: float = 60.0
+@export var battle_fall_hold_s: float = 0.1
+# Expected result: -1 any, 0 draw, 1 or 2 the winner; and the reason
+# ("" any). Every run of the case must end the same way at the same step.
+@export var expected_winner: int = -1
+@export var expected_battle_reason: String = ""
 @export var max_final_rpm_error: float = 0.5
 
 @export_group("Walls")
@@ -200,6 +214,10 @@ func validate() -> PackedStringArray:
     var problems := PackedStringArray()
     if test_id.is_empty():
         problems.append("test_id is empty")
+    if battle_enabled and not top2_enabled:
+        problems.append("battle_enabled needs top2_enabled")
+    if battle_enabled and max_duration_s < battle_time_limit_s:
+        problems.append("max_duration_s is shorter than battle_time_limit_s")
     if repeats < 1:
         problems.append("repeats must be >= 1")
     if max_duration_s <= 0.0 or max_duration_s > 30.0:

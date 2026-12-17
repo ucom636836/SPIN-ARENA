@@ -137,6 +137,9 @@ var max_top_impact_speed: float = 0.0
 # Index (into the *_series arrays) of the last sample in contact with the
 # other top, -1 if never.
 var last_top_contact_index: int = -1
+# M1.5: the battle judge this top reports to, and which top it is (1, 2).
+var judge: BattleJudge = null
+var judge_slot: int = 1
 var first_top_contact: float = -1.0
 var tilt_series := PackedFloat64Array()
 # M1.3: per-step state for the two-top system totals (runner).
@@ -387,6 +390,8 @@ func record(s: Dictionary) -> void:
     last_time = t
     last_rpm = s.rpm
     last_tilt = s.tilt
+    if judge != null:
+        judge.add(judge_slot, int(s.step), t, s.rpm, pairs.body_floor > 0)
     rpm_series.append(s.rpm)
     tilt_series.append(s.tilt)
     com_series.append(s.get("com", Vector3.ZERO))
