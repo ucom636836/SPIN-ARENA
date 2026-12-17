@@ -131,6 +131,12 @@ var _osc_times: Array[float] = []
 var top_contact_steps: int = 0
 var first_top_contact: float = -1.0
 var tilt_series := PackedFloat64Array()
+# M1.3: per-step state for the two-top system totals (runner).
+var com_series := PackedVector3Array()
+var vel_series := PackedVector3Array()
+var mom_series := PackedVector3Array()
+var energy_series := PackedFloat64Array()
+var energy_corr_series := PackedFloat64Array()
 var _osc_prev: float = 0.0
 
 
@@ -371,6 +377,11 @@ func record(s: Dictionary) -> void:
     last_tilt = s.tilt
     rpm_series.append(s.rpm)
     tilt_series.append(s.tilt)
+    com_series.append(s.get("com", Vector3.ZERO))
+    vel_series.append(lin_vel)
+    mom_series.append(momentum)
+    energy_series.append(e_raw)
+    energy_corr_series.append(e)
     if touching_top:
         top_contact_steps += 1
         if first_top_contact < 0.0:

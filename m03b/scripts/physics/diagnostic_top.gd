@@ -109,6 +109,10 @@ var arena_floor_friction: float = 0.0
 var arena_floor_bounce: float = 0.0
 # Deepest part behind the arena surface after this step's projection.
 var arena_depth: float = 0.0
+# M1.3 analytic contact with the other top (TopContact), or null.
+var pair: TopContact = null
+# This step's attitude, as read at the start of the step (prepare_step).
+var _rot_now := Basis.IDENTITY
 var bias_energy_step_j: float = 0.0
 
 
@@ -296,7 +300,19 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 
     if not active:
         return
+    # With two tops, the first callback of a step runs both (TopContact).
+    if pair != null and pair.handled_this_frame(self):
+        return
+    prepare_step(state)
+    if pair != null:
+        pair.run_pair(self, state)
+    finish_step(state)
 
+
+# The start of a step: fold the engine's changes into the angular momentum
+# and take the arena or straight-edge contacts. TopContact may call it for
+# the other top from this top's callback.
+func prepare_step(state: PhysicsDirectBodyState3D) -> void:
     step_index += 1
     time_s += _step_seconds()
 
@@ -326,28 +342,90 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
     else:
         _true_omega = omega_obs
     _prev_basis = rot_now
+    _rot_now = rot_now
 
     _edge_contacts = []
     if edge_analytic or arena != null:
         _solve_edge(state, rot_now)
 
+
+
+# The rest of a step after the contacts: axial drag, the sample and the
+# hand-over. TopContact may call it for this top from the other top's
+# callback of the same step.
+func finish_step(state: PhysicsDirectBodyState3D) -> void:
+    # The attitude read at the start of the step, not read again: a
+    # position projection writes the transform back, and the engine's copy
+    # of the basis can come back different in the last bits.
+    var rot_now: Basis = _rot_now
     var axis: Vector3 = rot_now.y
     var spin: float = _true_omega.dot(axis)
 
     # Axial drag. The spin axis is a principal axis, so its
     # moment of inertia is inertia.y.
+    var drag := Vector3.ZERO
     if absf(spin) > 0.001 and inertia_valid:
         var torque: float = (
             maxf(0.0, residual_contact_torque_nm)
             + maxf(0.0, air_drag_coefficient) * spin * spin)
         # Never brake past zero spin in one step.
         var limit: float = absf(spin) * inertia.y / _step_seconds()
-        state.apply_torque(-signf(spin) * minf(torque, limit) * axis)
+        drag = -signf(spin) * minf(torque, limit) * axis
+        # With two tops (TopContact) one top's step runs from the other
+        # top's callback; rather than rely on how each engine treats a
+        # torque given to a body outside its own callback, add the drag's
+        # angular impulse to the angular momentum, for both tops alike.
+        if pair == null or not _use_gyroscopic():
+            state.apply_torque(drag)
 
     _emit(state, _true_omega)
 
     if _use_gyroscopic():
+        if pair != null:
+            _momentum += drag * _step_seconds()
+            _true_omega = _world_inverse(rot_now) * _momentum
         _hand_over_step(state, rot_now)
+
+
+func world_inverse(rot: Basis) -> Basis:
+    return _world_inverse(rot)
+
+
+# Angular velocity for contact velocities after a contact angular momentum
+# change dl this step (see _solve_edge).
+func contact_omega(rot: Basis, dl: Vector3) -> Vector3:
+    if _use_gyroscopic():
+        return _step_omega(rot, _momentum + dl)
+    return _true_omega + _world_inverse(rot) * dl
+
+
+# Apply a contact's velocity and angular momentum change (TopContact).
+func apply_contact_change(state: PhysicsDirectBodyState3D, dv: Vector3, dl: Vector3,
+        contacts: Array[Dictionary]) -> void:
+    _edge_contacts.append_array(contacts)
+    state.linear_velocity += dv
+    var rot: Basis = state.transform.basis.orthonormalized()
+    if _use_gyroscopic():
+        _momentum += dl
+        _true_omega = _world_inverse(rot) * _momentum
+    else:
+        _true_omega += _world_inverse(rot) * dl
+        state.angular_velocity = _true_omega
+
+
+# Parts for top-to-top contact (TopContact): rounded discs (a disc core
+# swept by a sphere of half the thickness) and the tip sphere.
+func contact_parts(origin: Vector3, axis: Vector3) -> Array[Dictionary]:
+    var out: Array[Dictionary] = [
+        {"part": "tip", "center": origin + axis * TIP_RADIUS, "axis": axis,
+            "core_radius": 0.0, "sweep": TIP_RADIUS},
+        {"part": "body", "center": origin + axis * BODY_Y, "axis": axis,
+            "core_radius": RADIUS - HEIGHT * 0.5, "sweep": HEIGHT * 0.5},
+    ]
+    if mass_model == "parts":
+        out.append({"part": "body", "center": origin + axis * weight_y, "axis": axis,
+            "core_radius": WEIGHT_RADIUS - WEIGHT_HEIGHT * 0.5, "sweep": WEIGHT_HEIGHT * 0.5})
+    return out
 
 
 func _gravity_vector() -> Vector3:
@@ -773,6 +851,7 @@ func _emit(state: PhysicsDirectBodyState3D, omega: Vector3) -> void:
         "tip_clearance": state.transform.origin.y + axis.y * TIP_RADIUS - TIP_RADIUS,
         "rim_clearance": rim_clearance(state.transform.origin, axis),
         "com_y": com.y,
+        "com": com,
         "linear_velocity": lin_vel,
         "tensor_mismatch": tensor_mismatch,
         "origin_y": state.transform.origin.y,

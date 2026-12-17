@@ -63,6 +63,12 @@ extends Resource
 @export var top2_launch_tilt_deg: float = 4.0
 @export var top2_launch_offset_m: Vector2 = Vector2.ZERO
 @export var top2_launch_linear_velocity: Vector3 = Vector3.ZERO
+# "engine": the engine's collision shapes; "analytic": TopContact (M1.3),
+# with the engine's contact between the tops switched off. Friction and
+# restitution between the tops are given directly.
+@export_enum("engine", "analytic") var top_contact: String = "engine"
+@export var top_top_friction: float = 0.42
+@export var top_top_bounce: float = 0.0
 # Fail if the two tops ever touch (M1.2 is free motion only).
 @export var forbid_top_contact: bool = true
 # The second top is the first one's image under a symmetry of the arena
@@ -74,6 +80,21 @@ extends Resource
 # (the second top's presence changes nothing): largest RPM and tilt gaps.
 @export var independent_of_test_id: String = ""
 @export var max_independence_diff: float = 0.0
+# M1.3, for cases without gravity, floor or arena: the two tops' total
+# linear momentum and angular momentum (about the origin) must stay put
+# within these fractions of their launch scale, and total energy must not
+# rise by more than this fraction of the launch energy. -1 skips each.
+@export var max_system_momentum_drift: float = -1.0
+@export var max_system_angular_drift: float = -1.0
+@export var max_system_energy_rise: float = -1.0
+# Head-on: relative velocity of the centres along the line between them,
+# after over before, must match this within max_top_restitution_error.
+@export var expected_top_restitution: float = -1.0
+@export var max_top_restitution_error: float = 0.05
+# The first top's |RPM| at the end of each run must match this within
+# max_final_rpm_error (a collision's spin change from Coulomb friction).
+@export var expected_final_rpm: float = -1.0
+@export var max_final_rpm_error: float = 0.5
 
 @export_group("Walls")
 @export var wall_enabled: bool = false

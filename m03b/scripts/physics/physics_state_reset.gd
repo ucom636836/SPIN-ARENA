@@ -176,6 +176,19 @@ static func reset(
     configure_top(test, top)
     if top2 != null:
         configure_top(test, top2)
+        # Top-to-top contact: the engine's, or TopContact with the engine's
+        # switched off between the two.
+        top.pair = null
+        top2.pair = null
+        # Only drop an exception that is there.
+
+        if top2 in top.get_collision_exceptions():
+            top.remove_collision_exception_with(top2)
+        if test.top2_enabled and test.top_contact == "analytic":
+            var pair := TopContact.new(top, top2, test.top_top_friction, test.top_top_bounce)
+            top.pair = pair
+            top2.pair = pair
+            top.add_collision_exception_with(top2)
 
     var bias: float = test.contact_bias
     if bias < 0.0:

@@ -377,6 +377,7 @@ func _check_two_tops(test: PhysicsTestCase, r: Dictionary) -> void:
             info.append(text)
     else:
         info.append("tops never touched")
+    _check_system(test, failures, info)
     var rpm_gap := 0.0
     var tilt_gap := 0.0
     for i in mini(case_runs.size(), case_runs2.size()):
@@ -776,6 +777,101 @@ func _check_references() -> void:
                 info.append(text)
         r.failures = failures
         r.info = info
+
+
+# M1.3: totals of the two-top system per step, run by run. Linear
+# momentum m (v1 + v2); angular momentum about the origin, orbital
+# m (c x v) plus each top's own L; raw total energy.
+func _check_system(test: PhysicsTestCase, failures: PackedStringArray,
+        info: PackedStringArray) -> void:
+    var want_any: bool = (test.max_system_momentum_drift >= 0.0
+        or test.max_system_angular_drift >= 0.0 or test.max_system_energy_rise >= 0.0
+        or test.expected_top_restitution >= 0.0 or test.expected_final_rpm >= 0.0)
+    if not want_any:
+        return
+    var m: float = DiagnosticTop.MASS
+    var p_drift := 0.0
+    var l_drift := 0.0
+    var e_rise := 0.0
+    var rest_err := -1.0
+    var rest_val := -1.0
+    for i in mini(case_runs.size(), case_runs2.size()):
+        var a: DiagnosticCollector = case_runs[i]
+        var b: DiagnosticCollector = case_runs2[i]
+        var n: int = mini(a.vel_series.size(), b.vel_series.size())
+        if n < 2:
+            continue
+        var p0: Vector3 = m * (a.vel_series[0] + b.vel_series[0])
+        var l0: Vector3 = (m * a.com_series[0].cross(a.vel_series[0]) + a.mom_series[0]
+            + m * b.com_series[0].cross(b.vel_series[0]) + b.mom_series[0])
+        var p_scale: float = maxf(1e-12, m * (a.vel_series[0].length() + b.vel_series[0].length()))
+        var l_scale: float = maxf(1e-12, a.mom_series[0].length() + b.mom_series[0].length()
+            + m * (a.com_series[0].cross(a.vel_series[0]).length()
+            + b.com_series[0].cross(b.vel_series[0]).length()))
+        # Energy rises count only when both the raw and the
+        # penetration-corrected totals rise (as for a single top).
+        var e0: float = a.energy_series[0] + b.energy_series[0]
+        var e_min: float = e0
+        var c0: float = a.energy_corr_series[0] + b.energy_corr_series[0]
+        var c_min: float = c0
+        for k in n:
+            var p: Vector3 = m * (a.vel_series[k] + b.vel_series[k])
+            var l: Vector3 = (m * a.com_series[k].cross(a.vel_series[k]) + a.mom_series[k]
+                + m * b.com_series[k].cross(b.vel_series[k]) + b.mom_series[k])
+            p_drift = maxf(p_drift, (p - p0).length() / p_scale)
+            l_drift = maxf(l_drift, (l - l0).length() / l_scale)
+            var e: float = a.energy_series[k] + b.energy_series[k]
+            var ec: float = a.energy_corr_series[k] + b.energy_corr_series[k]
+            e_min = minf(e_min, e)
+            c_min = minf(c_min, ec)
+            if absf(e0) > 0.0:
+                e_rise = maxf(e_rise, minf(e - e_min, ec - c_min) / absf(e0))
+        if test.expected_top_restitution >= 0.0:
+            var line: Vector3 = b.com_series[0] - a.com_series[0]
+            line.y = 0.0
+            line = line.normalized()
+            var before: float = (b.vel_series[0] - a.vel_series[0]).dot(line)
+            var after: float = (b.vel_series[n - 1] - a.vel_series[n - 1]).dot(line)
+            if before < 0.0:
+                var e_val: float = -after / before
+                var err: float = absf(e_val - test.expected_top_restitution)
+                if err > rest_err:
+                    rest_err = err
+                    rest_val = e_val
+    var checks := [
+        ["system momentum drift", p_drift, test.max_system_momentum_drift],
+        ["system angular momentum drift", l_drift, test.max_system_angular_drift],
+        ["system energy rise", e_rise, test.max_system_energy_rise]]
+    for c in checks:
+        if c[2] < 0.0:
+            continue
+        var text := "%s %s" % [c[0], _sci(c[1])]
+        if c[1] > c[2]:
+            failures.append(text + " (limit %s)" % _sci(c[2]))
+        else:
+            info.append(text)
+    if test.expected_final_rpm >= 0.0:
+        var worst := 0.0
+        var worst_rpm := 0.0
+        for c in case_runs:
+            var err: float = absf(c.last_rpm - test.expected_final_rpm)
+            if err >= worst:
+                worst = err
+                worst_rpm = c.last_rpm
+        var text := "final RPM %.3f (expected %.3f)" % [worst_rpm, test.expected_final_rpm]
+        if worst > test.max_final_rpm_error:
+            failures.append(text + ", limit +-%.3f" % test.max_final_rpm_error)
+        else:
+            info.append(text)
+    if test.expected_top_restitution >= 0.0:
+        if rest_err < 0.0:
+            failures.append("top-top restitution not measurable")
+        else:
+            var text := "top-top restitution %.4f (expected %.3f)" % [rest_val, test.expected_top_restitution]
+            if rest_err > test.max_top_restitution_error:
+                failures.append(text + ", limit +-%.3f" % test.max_top_restitution_error)
+            else:
+                info.append(text)
 
 
 # M1.2: the first top of a two-top case against the same top alone.

@@ -586,3 +586,24 @@ Details and data: `../docs/M1.2_RESULTS.md`.
   step by step); `independent_of_test_id` with `max_independence_diff`
   (the first top against the same top alone).
 - Cases `A2-00` to `A2-04`.
+
+## M1.3 (two tops, collisions)
+
+Details and data: `../docs/M1.3_RESULTS.md`.
+
+- `top_contact = "analytic"` replaces the engine's contact between the two
+  tops with `TopContact` (`scripts/physics/top_contact.gd`): each top is a
+  rounded disc (the body, and the weight disc in the parts model) plus the
+  tip sphere; the closest points of each pair of parts come from projections
+  updated for both parts together; normal and Coulomb friction impulses of
+  both tops are solved together (`top_top_friction`, `top_top_bounce`).
+- With a pair, the first top callback of a physics step runs the step for
+  both tops (`prepare_step`, the pair, `finish_step`); the other top's
+  callback then does nothing. The pair is always solved in the order
+  (top, top2).
+- System checks over both tops, step by step: `max_system_momentum_drift`,
+  `max_system_angular_drift` (about the origin, orbital plus own angular
+  momentum), `max_system_energy_rise` (counts only when both the raw and
+  the penetration-corrected totals rise); `expected_top_restitution`
+  (head-on cases) and `expected_final_rpm`.
+- Cases `A3-01` to `A3-07`.
