@@ -47,7 +47,13 @@ Details and data: `../docs/M1.5_RESULTS.md`.
   step; `expected_winner` (0 draw, 1, 2) and `expected_battle_reason`
   check the result.
 - Cases `A5-01` to `A5-05`.
-## Run
+- Timing: `scenes/tests/physics_benchmark.tscn` (`-- cases=A5-01,A1-01`)
+  times every physics step by the wall clock, with the diagnostics on and
+  off, and writes `user://benchmark.csv` (or `out=`).
+- Performance: the arena contact leaves out a disc that cannot reach the
+  surface this step (`ArenaProfile.cylinder_gap_bound`, a lower bound on
+  its gap), and both contact solvers skip unchanged impulses and stop a
+  pass early once nothing changes. The results are the same as before.## Run
 
 Headless (quits when done; exit code 0 = all PASS and no regression,
 1 = any FAIL/INVALID or regression):

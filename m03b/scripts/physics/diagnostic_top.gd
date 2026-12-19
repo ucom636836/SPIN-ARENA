@@ -92,6 +92,7 @@ const EDGE_SLOP: float = 0.0002
 const ARENA_SLOP: float = 0.000001
 # Start directions across the arc's quarter for the deepest-point search.
 const EDGE_SEARCH_STARTS: int = 7
+const EDGE_CULL_MARGIN: float = 0.002
 # Gap below which a part counts as on the surface for restitution.
 const CONTACT_GAP: float = 0.000001
 var edge_analytic: bool = false
@@ -584,6 +585,10 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     var l_start: Vector3 = _momentum
 
     var parts: Array = _edge_parts(origin, axis)
+    var near: Array = range(parts.size())
+    if arena != null:
+        near = _near_parts(parts, axis, com, v, w, h)
+        parts = near.map(func(i): return parts[i])
 
     # M1.4: a part that reaches the surface within this step meets it
     # partway through, somewhere else along a curved surface (4 m/s at
@@ -613,7 +618,8 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         com_s = com + v * tau_min
         inv_i = _world_inverse(rot_s)
         w = _step_omega(rot_s, _momentum)
-        parts = _edge_parts(com_s - rot_s * center_of_mass, rot_s.y)
+        var all_s: Array = _edge_parts(com_s - rot_s * center_of_mass, rot_s.y)
+        parts = near.map(func(i): return all_s[i])
 
     var rows: Array[Dictionary] = []
     for p in parts:
@@ -662,16 +668,23 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         return
 
     for it in EDGE_ITERATIONS:
+        # A pass that changes no impulse leaves every later pass the same,
+        # and an unchanged impulse leaves v and w as they are: skipping
+        # both gives the same result with fewer _step_omega evaluations
+        # (performance, M1.5 follow-up).
+        var changed: bool = false
         for c in rows:
             var n: Vector3 = c.n
             var r: Vector3 = c.r
             var vn: float = (v + w.cross(r)).dot(n)
             var jn: float = maxf(0.0, c.jn + (c.target - vn) / c.kn)
-            var j: Vector3 = n * (jn - c.jn)
-            c.jn = jn
-            v += j / MASS
-            dl += r.cross(j)
-            w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(j)
+            if jn != c.jn:
+                changed = true
+                var j: Vector3 = n * (jn - c.jn)
+                c.jn = jn
+                v += j / MASS
+                dl += r.cross(j)
+                w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(j)
 
             if c.mu <= 0.0:
                 continue
@@ -686,11 +699,16 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
             var limit: float = c.mu * c.jn
             if jt.length() > limit:
                 jt = jt.normalized() * limit if jt.length() > 0.0 else Vector3.ZERO
-            j = jt - c.jt
+            if jt == c.jt:
+                continue
+            changed = true
+            var jf: Vector3 = jt - c.jt
             c.jt = jt
-            v += j / MASS
-            dl += r.cross(j)
-            w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(j)
+            v += jf / MASS
+            dl += r.cross(jf)
+            w = _step_omega(rot_s, _momentum + dl) if gyro else w + inv_i * r.cross(jf)
+        if not changed:
+            break
 
     state.linear_velocity = v
     if gyro:
@@ -757,6 +775,35 @@ func _edge_parts(origin: Vector3, axis: Vector3) -> Array:
         parts.append(["body", origin + axis * weight_y, WEIGHT_RADIUS,
             WEIGHT_HEIGHT * 0.5, false, weight_y])
     return parts
+
+
+# Performance (M1.5 follow-up): the disc search below costs about 90 us a
+# part at 960 Hz, most of a step. Leave out a disc that cannot come near
+# the arena surface within this step: ArenaProfile.cylinder_gap_bound never
+# exceeds the disc's true gap, and a disc is left out when that bound is
+# more than twice the furthest its surface can move toward the arena in
+# this step (centre speed, the turn of the axis, gravity; spin about its
+# own axis turns the disc into itself and moves no surface) plus 2 mm: no row
+# of it could act, unless other contacts changed its speed by more than
+# that within the step. The tip sphere is always kept (one evaluation).
+# Returns the indices of the parts kept.
+func _near_parts(parts: Array, axis: Vector3, com: Vector3, v: Vector3,
+        w: Vector3, h: float) -> Array:
+    var kept: Array = []
+    for i in parts.size():
+        var p: Array = parts[i]
+        if p[4]:
+            kept.append(i)
+            continue
+        var center: Vector3 = p[1]
+        var bound: float = sqrt(float(p[2]) * float(p[2]) + float(p[3]) * float(p[3]))
+        var gap: float = arena.cylinder_gap_bound(center, axis, float(p[2]), float(p[3]))
+        var w_perp: Vector3 = w - axis * w.dot(axis)
+        var speed: float = v.length() + w_perp.length() * ((center - com).length() + bound)
+        var reach: float = speed * h + _gravity_vector().length() * h * h
+        if gap <= 2.0 * reach + EDGE_CULL_MARGIN:
+            kept.append(i)
+    return kept
 
 
 func _part_deepest(center: Vector3, axis: Vector3, p: Array) -> Dictionary:

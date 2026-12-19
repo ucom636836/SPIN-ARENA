@@ -122,20 +122,24 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
         return
 
     for it in ITERATIONS:
+        # Unchanged impulses and passes are skipped (see _solve_edge).
+        var changed: bool = false
         for c in rows:
             var n: Vector3 = c.n
             var ra: Vector3 = c.ra
             var rb: Vector3 = c.rb
             var vn: float = ((va + wa.cross(ra)) - (vb + wb.cross(rb))).dot(n)
             var jn: float = maxf(0.0, c.jn + (c.target - vn) / c.kn)
-            var j: Vector3 = n * (jn - c.jn)
-            c.jn = jn
-            va += j / m
-            vb -= j / m
-            dla += ra.cross(j)
-            dlb -= rb.cross(j)
-            wa = me.contact_omega(rot_a, dla)
-            wb = other.contact_omega(rot_b, dlb)
+            if jn != c.jn:
+                changed = true
+                var j: Vector3 = n * (jn - c.jn)
+                c.jn = jn
+                va += j / m
+                vb -= j / m
+                dla += ra.cross(j)
+                dlb -= rb.cross(j)
+                wa = me.contact_omega(rot_a, dla)
+                wb = other.contact_omega(rot_b, dlb)
 
             if friction <= 0.0:
                 continue
@@ -151,14 +155,19 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
             var limit: float = friction * c.jn
             if jt.length() > limit:
                 jt = jt.normalized() * limit if jt.length() > 0.0 else Vector3.ZERO
-            j = jt - c.jt
+            if jt == c.jt:
+                continue
+            changed = true
+            var jf: Vector3 = jt - c.jt
             c.jt = jt
-            va += j / m
-            vb -= j / m
-            dla += ra.cross(j)
-            dlb -= rb.cross(j)
+            va += jf / m
+            vb -= jf / m
+            dla += ra.cross(jf)
+            dlb -= rb.cross(jf)
             wa = me.contact_omega(rot_a, dla)
             wb = other.contact_omega(rot_b, dlb)
+        if not changed:
+            break
 
     var mine: Array[Dictionary] = []
     var theirs: Array[Dictionary] = []

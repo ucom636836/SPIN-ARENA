@@ -83,6 +83,26 @@ func surface(p: Vector3) -> Dictionary:
     return _pack(floor_depth, floor_n, out_dir, "floor", p)
 
 
+# A lower bound on the gap between a flat cylinder (centre c, unit axis a,
+# radius r, half height hh) lying in the free region and the surface
+# (performance, M1.5 follow-up). The floor term is exact for the floor's
+# whole plane or sphere: the cylinder's lowest point (flat floor) or its
+# point furthest from the dish centre, a corner of its rim. Every point of
+# the fillet and wall lies at a radius of at least where the fillet meets
+# the floor, so the horizontal distance to that radius bounds the rest.
+func cylinder_gap_bound(c: Vector3, a: Vector3, r: float, hh: float) -> float:
+    var floor_gap: float
+    if dish_radius > 0.0:
+        var d: Vector3 = c - Vector3(0.0, dish_radius, 0.0)
+        var d_par: float = d.dot(a)
+        var d_perp: float = (d - a * d_par).length()
+        floor_gap = dish_radius - sqrt(pow(d_perp + r, 2.0) + pow(absf(d_par) + hh, 2.0))
+    else:
+        floor_gap = c.y - (r * sqrt(maxf(0.0, 1.0 - a.y * a.y)) + hh * absf(a.y))
+    var rho_start: float = _cx + fillet * _t.x
+    var edge_gap: float = rho_start - (Vector2(c.x, c.z).length() + sqrt(r * r + hh * hh))
+    return minf(floor_gap, edge_gap)
+
 # Normal of the surface nearest to p (into the free region).
 func normal(p: Vector3) -> Vector3:
     return surface(p).normal
