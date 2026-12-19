@@ -1,4 +1,4 @@
-## M2.0–M2.3 (playable prototype)
+## M2.0–M2.4 (playable prototype)
 
 Plan and progress: `../docs/M2_PLAN.md`.
 
@@ -30,6 +30,10 @@ Plan and progress: `../docs/M2_PLAN.md`.
   after the impulses (down to `ARENA_SLOP`), as the arena contact does.
 - M2.2: the CPU's launch ranges are the `CPU_*` constants, drawn in
   `_random_launch()`.
+- M2.4: `cpu_range=<m/s min>,<m/s max>,<rpm min>,<rpm max>` draws from
+  other ranges without editing the code. The ranges are now 0.5-1.2 m/s and
+  1400-2200 RPM (median battle 8.6 s over 120 seeds, was 5 s with 45 %
+  ending within 3 s).
 - M2.3: spin and tilt gauges for both tops (the tilt bar ends where the
   body's rim reaches a flat floor, 29.2 deg), a ring at each top-to-top
   contact sized by the speed change it gives (`other_top_impulse()`), and

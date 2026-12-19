@@ -24,6 +24,9 @@ extends Node3D
 #                  times of the battle
 #   player=<deg>,<m/s>,<rpm>   with autoplay: the player's launch (M2.1 sweep)
 #   cpu=<deg>,<m/s>,<rpm>      the CPU's launch instead of its seed's
+#   cpu_range=<m/s min>,<m/s max>,<rpm min>,<rpm max>
+#                  the ranges the seed draws from instead of the CPU_* ones
+#                  (M2.4 tuning; the player's own controls are unchanged)
 #
 # Each battle prints a `check` line (M2.1): the deepest overlap the
 # contacts started from (arena, other top), the fastest top, how far a top
@@ -48,11 +51,17 @@ const LAUNCH_TILT_DEG := 3.0
 # inside the player's ranges. Faster launches slide more, and the tip's
 # friction tilts the top (about 70 deg/s at 1900 RPM), so a fast launch
 # that meets the wall can knock its own top over (M2_PLAN.md, M2.2).
+#
+# M2.4 tuning (seeds 1 to 120 in autoplay, M2_PLAN.md): with 0.6-1.6 m/s
+# and 1000-2600 RPM 45 % of battles ended within 3 s; spin to 3000 RPM made
+# most of them draws at 30 s. 0.5-1.2 m/s and 1400-2200 RPM: median 8.6 s,
+# 19 % within 3 s, 23 % draws. The tilt a sliding launch picks up is about
+# h * v / (R^2 / 2 * omega), so the speed and the lowest spin go together.
 const CPU_AIM_SPREAD_DEG := 35.0
-const CPU_SPEED_MIN := 0.6
-const CPU_SPEED_MAX := 1.6
-const CPU_RPM_MIN := 1000.0
-const CPU_RPM_MAX := 2600.0
+const CPU_SPEED_MIN := 0.5
+const CPU_SPEED_MAX := 1.2
+const CPU_RPM_MIN := 1400.0
+const CPU_RPM_MAX := 2200.0
 
 enum Phase { AIM, BATTLE, RESULT }
 
@@ -84,6 +93,7 @@ var rng := RandomNumberGenerator.new()
 var cpu_aim_deg: float = 0.0
 var cpu_speed: float = 1.0
 var cpu_rpm: float = 1500.0
+var cpu_range := PackedFloat64Array([CPU_SPEED_MIN, CPU_SPEED_MAX, CPU_RPM_MIN, CPU_RPM_MAX])
 var player_speed: float = 1.0
 
 var judge: BattleJudge
@@ -138,7 +148,13 @@ func _ready() -> void:
         DirAccess.make_dir_recursive_absolute(shots_dir)
     player_launch = _parse_launch(str(args.get("player", "")))
     cpu_launch = _parse_launch(str(args.get("cpu", "")))
-
+    var range_parts: PackedStringArray = str(args.get("cpu_range", "")).split(",")
+    if range_parts.size() == 4:
+        cpu_range = PackedFloat64Array([
+            clampf(float(range_parts[0]), SPEED_MIN, SPEED_MAX),
+            clampf(float(range_parts[1]), SPEED_MIN, SPEED_MAX),
+            clampf(float(range_parts[2]), RPM_MIN, RPM_MAX),
+            clampf(float(range_parts[3]), RPM_MIN, RPM_MAX)])
     base_case = load(BASE_CASE)
     _build_world()
     _new_battle()
@@ -499,8 +515,8 @@ func _build_arena_mesh() -> void:
 # draws in this order, so a seed gives the same battles as before.
 func _random_launch() -> PackedFloat64Array:
     var aim: float = rng.randf_range(-CPU_AIM_SPREAD_DEG, CPU_AIM_SPREAD_DEG)
-    var speed: float = rng.randf_range(CPU_SPEED_MIN, CPU_SPEED_MAX)
-    var rpm: float = roundf(rng.randf_range(CPU_RPM_MIN, CPU_RPM_MAX) / RPM_STEP) * RPM_STEP
+    var speed: float = rng.randf_range(cpu_range[0], cpu_range[1])
+    var rpm: float = roundf(rng.randf_range(cpu_range[2], cpu_range[3]) / RPM_STEP) * RPM_STEP
     return PackedFloat64Array([aim, speed, rpm])
 
 
