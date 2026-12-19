@@ -17,6 +17,9 @@ extends Node3D
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
 #   battles=<n>    with autoplay: battles to run, then quit (default 1)
+#   shots=<dir>    with autoplay, in a window: hold the aim for 1 s, save
+#                  screenshots (aim, 0.3 s, 1 s, 3 s, result) and print frame
+#                  times of the battle
 
 const BASE_CASE := "res://resources/test_cases/a5_02_fall_flat.tres"
 
@@ -72,6 +75,11 @@ var autoplay: bool = false
 var battles_left: int = 1
 var hits: int = 0
 var _was_touching: bool = false
+var shots_dir: String = ""
+var _aim_wait: float = 0.0
+var _shot_times: Array[float] = []
+var _frame_ms: Array[float] = []
+var _result_wait: int = -1
 
 
 func _ready() -> void:
@@ -79,6 +87,9 @@ func _ready() -> void:
     seed_value = int(args.get("seed", "1"))
     autoplay = args.has("autoplay")
     battles_left = int(args.get("battles", "1"))
+    shots_dir = str(args.get("shots", ""))
+    if not shots_dir.is_empty():
+        DirAccess.make_dir_recursive_absolute(shots_dir)
 
     base_case = load(BASE_CASE)
     _build_world()
@@ -113,6 +124,10 @@ func _build_world() -> void:
     var light := DirectionalLight3D.new()
     light.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
     light.shadow_enabled = true
+    # The arena is 0.3 m across: shadows only need to reach about 1 m.
+    light.directional_shadow_max_distance = 1.0
+    light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+    light.shadow_normal_bias = 1.0
     add_child(light)
 
     camera = Camera3D.new()
@@ -285,7 +300,10 @@ func _new_battle() -> void:
     charging = false
     phase = Phase.AIM
     result_label.text = ""
-    if autoplay:
+    _shot_times = [0.3, 1.0, 3.0]
+    _frame_ms = []
+    _aim_wait = 1.0 if not shots_dir.is_empty() else 0.0
+    if autoplay and _aim_wait <= 0.0:
         _launch()
 
 
@@ -361,13 +379,36 @@ func _end_battle() -> void:
     print("battle seed=%d player=(%.0f deg, %.2f m/s, %.0f rpm) cpu=(%.0f deg, %.2f m/s, %.0f rpm) hits=%d -> %s" % [
         seed_value, aim_deg, player_speed, spin_rpm, cpu_aim_deg, cpu_speed,
         cpu_rpm, hits, judge.summary()])
+    if not _frame_ms.is_empty():
+        var sorted_ms := _frame_ms.duplicate()
+        sorted_ms.sort()
+        var total := 0.0
+        for ms in sorted_ms:
+            total += ms
+        print("frames seed=%d: %d frames, mean %.2f ms, p95 %.2f ms, max %.2f ms" % [
+            seed_value, sorted_ms.size(), total / sorted_ms.size(),
+            sorted_ms[int(sorted_ms.size() * 0.95)], sorted_ms[-1]])
     if autoplay:
-        battles_left -= 1
-        if battles_left <= 0:
-            get_tree().quit(0)
+        if not shots_dir.is_empty():
+            _result_wait = 20   # frames, so the result shows in the shot
             return
-        seed_value += 1
-        _new_battle()
+        _next_autoplay()
+
+
+func _next_autoplay() -> void:
+    battles_left -= 1
+    if battles_left <= 0:
+        get_tree().quit(0)
+        return
+    seed_value += 1
+    _new_battle()
+
+
+func _shot(tag: String) -> void:
+    if shots_dir.is_empty() or DisplayServer.get_name() == "headless":
+        return
+    var img := get_viewport().get_texture().get_image()
+    img.save_png(shots_dir.path_join("seed%d_%s.png" % [seed_value, tag]))
 
 
 # ========================================
@@ -377,6 +418,22 @@ func _end_battle() -> void:
 func _process(delta: float) -> void:
     if Input.is_key_pressed(KEY_ESCAPE):
         get_tree().quit(0)
+    if autoplay and phase == Phase.AIM and _aim_wait > 0.0:
+        _aim_wait -= delta
+        if _aim_wait <= 0.0:
+            _shot("aim")
+            _launch()
+    if phase == Phase.BATTLE and launch_frame >= 0 and not pending_launch:
+        _frame_ms.append(delta * 1000.0)
+        var t: float = float(Engine.get_physics_frames() - launch_frame) / test.physics_hz
+        if not _shot_times.is_empty() and t >= _shot_times[0]:
+            _shot("t%.1f" % _shot_times.pop_front())
+    if _result_wait > 0:
+        _result_wait -= 1
+        if _result_wait == 0:
+            _result_wait = -1
+            _shot("result")
+            _next_autoplay()
     if phase == Phase.AIM and not autoplay:
         var turn := 0.0
         if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
@@ -422,7 +479,8 @@ func _update_arrow() -> void:
     var length: float = 0.02 + 0.08 * (charge if charging else 0.5)
     var dir := Vector3(cos(deg_to_rad(aim_deg)), 0.0, -sin(deg_to_rad(aim_deg)))
     var start := Vector3(START_RADIUS, 0.004, 0.0)
-    aim_arrow.basis = Basis(Vector3.UP, deg_to_rad(aim_deg)).scaled(Vector3(length, 1.0, 1.0))
+    # Scale the arrow along its own length, then turn it to the aim.
+    aim_arrow.basis = Basis(Vector3.UP, deg_to_rad(aim_deg)) * Basis.from_scale(Vector3(length, 1.0, 1.0))
     aim_arrow.position = start + dir * (length * 0.5 + 0.03)
 
 
