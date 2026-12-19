@@ -43,6 +43,17 @@ const CHARGE_PERIOD_S := 1.6   # the power bar goes up and down in this time
 const START_RADIUS := 0.07     # launch positions, opposite sides
 const LAUNCH_TILT_DEG := 3.0
 
+# M2.2: the CPU's launch (and the player's in autoplay), drawn from the
+# seed: aimed within this angle of the opponent's start, speed and spin
+# inside the player's ranges. Faster launches slide more, and the tip's
+# friction tilts the top (about 70 deg/s at 1900 RPM), so a fast launch
+# that meets the wall can knock its own top over (M2_PLAN.md, M2.2).
+const CPU_AIM_SPREAD_DEG := 35.0
+const CPU_SPEED_MIN := 0.6
+const CPU_SPEED_MAX := 1.6
+const CPU_RPM_MIN := 1000.0
+const CPU_RPM_MAX := 2600.0
+
 enum Phase { AIM, BATTLE, RESULT }
 
 var phase: int = Phase.AIM
@@ -300,6 +311,15 @@ func _build_arena_mesh() -> void:
 # Battle flow
 # ========================================
 
+# One launch from the seed's sequence: (aim offset deg, m/s, RPM). Three
+# draws in this order, so a seed gives the same battles as before.
+func _random_launch() -> PackedFloat64Array:
+    var aim: float = rng.randf_range(-CPU_AIM_SPREAD_DEG, CPU_AIM_SPREAD_DEG)
+    var speed: float = rng.randf_range(CPU_SPEED_MIN, CPU_SPEED_MAX)
+    var rpm: float = roundf(rng.randf_range(CPU_RPM_MIN, CPU_RPM_MAX) / RPM_STEP) * RPM_STEP
+    return PackedFloat64Array([aim, speed, rpm])
+
+
 func _new_battle() -> void:
     rng.seed = seed_value
     test = base_case.duplicate()
@@ -311,13 +331,15 @@ func _new_battle() -> void:
     _build_arena_mesh()
 
     # The CPU's launch for this seed: aimed roughly at the player's side.
-    cpu_aim_deg = rng.randf_range(-35.0, 35.0)
-    cpu_speed = rng.randf_range(0.6, 1.6)
-    cpu_rpm = roundf(rng.randf_range(1000.0, 2600.0) / RPM_STEP) * RPM_STEP
+    var cpu_pick: PackedFloat64Array = _random_launch()
+    cpu_aim_deg = cpu_pick[0]
+    cpu_speed = cpu_pick[1]
+    cpu_rpm = cpu_pick[2]
     if autoplay:
-        aim_deg = 180.0 + rng.randf_range(-35.0, 35.0)
-        player_speed = rng.randf_range(0.6, 1.6)
-        spin_rpm = roundf(rng.randf_range(1000.0, 2600.0) / RPM_STEP) * RPM_STEP
+        var pick: PackedFloat64Array = _random_launch()
+        aim_deg = 180.0 + pick[0]
+        player_speed = pick[1]
+        spin_rpm = pick[2]
         if not player_launch.is_empty():
             aim_deg = player_launch[0]
             player_speed = player_launch[1]
