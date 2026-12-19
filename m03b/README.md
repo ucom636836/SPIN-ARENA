@@ -1,3 +1,19 @@
+## M2.0 (playable prototype)
+
+Plan and progress: `../docs/M2_PLAN.md`.
+
+- `scenes/game/battle.tscn`: one battle, the player's top (blue) against a
+  CPU top (red), on the A5-02 world through `PhysicsStateReset`. Only the
+  launch is chosen; nothing but the physics acts during the battle.
+  `BattleJudge` decides it (30 s limit).
+- Controls: Left/Right (A/D) direction, Up/Down (W/S) spin 600 to 3000
+  RPM, hold Space to charge the speed (0.3 to 2.0 m/s) and release to
+  launch, R next battle (next CPU seed), Esc quit.
+- To play: open this folder in Godot (4.4 or later with Jolt: copy
+  `jolt_override.cfg` to `override.cfg`) and run the scene, or
+  `godot --path m03b res://scenes/game/battle.tscn`.
+- `-- autoplay battles=6 seed=1` picks the player's launch like the CPU's
+  and prints every result (works with `--headless`).
 
 ## M1.4 (high-speed collisions)
 

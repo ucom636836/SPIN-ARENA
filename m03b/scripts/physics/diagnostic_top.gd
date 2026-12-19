@@ -263,6 +263,34 @@ func _check_inertia() -> bool:
     return i.x + i.y >= i.z and i.y + i.z >= i.x and i.z + i.x >= i.y
 
 
+# M2: what the game reads between steps, without a collector. Spin about
+# the top's own axis (RPM, from the angular velocity of the last step) and
+# whether its body touched the arena floor in the last step (analytic
+# arena contacts; the same pair the battle judge counts in the tests).
+func current_rpm() -> float:
+    var axis: Vector3 = global_transform.basis.orthonormalized().y
+    return absf(_true_omega.dot(axis)) * 60.0 / TAU
+
+
+func current_tilt_deg() -> float:
+    var axis: Vector3 = global_transform.basis.orthonormalized().y
+    return rad_to_deg(acos(clampf(axis.y, -1.0, 1.0)))
+
+
+func body_on_floor() -> bool:
+    for c in _edge_contacts:
+        if c.part == "body" and c.other == "floor":
+            return true
+    return false
+
+
+# Contacts from TopContact name the other top; arena ones say floor/edge.
+func touching_other_top() -> bool:
+    for c in _edge_contacts:
+        if c.other != "floor" and c.other != "edge":
+            return true
+    return false
+
 # Freeze at a pose: nothing moves until launch().
 func hold(xform: Transform3D) -> void:
     _pending_launch = false
