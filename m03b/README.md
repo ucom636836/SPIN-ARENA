@@ -1,4 +1,4 @@
-## M2.0 (playable prototype)
+## M2.0–M2.1 (playable prototype)
 
 Plan and progress: `../docs/M2_PLAN.md`.
 
@@ -19,6 +19,15 @@ Plan and progress: `../docs/M2_PLAN.md`.
 - `shots=<dir>` (with autoplay, in a window) holds the aim for 1 s, saves
   screenshots at the aim, 0.3, 1 and 3 s and the result, and prints the
   battle's frame times.
+- `player=<deg>,<m/s>,<rpm>` and `cpu=<deg>,<m/s>,<rpm>` (with autoplay)
+  fix a launch, clamped to the player's ranges; the seed still picks the
+  rest, so the random sequence is unchanged.
+- After each battle a `check` line gives the deepest arena and top-to-top
+  overlap (mm, with the time), the top speed, the farthest distance from
+  the centre and whether every value stayed finite.
+- M2.1: the tops have a shaft (radius 2.5 mm, from 7.5 to 14 mm) between
+  the tip and the body, and `TopContact` pushes overlapping tops apart
+  after the impulses (down to `ARENA_SLOP`), as the arena contact does.
 
 ## M1.4 (high-speed collisions)
 

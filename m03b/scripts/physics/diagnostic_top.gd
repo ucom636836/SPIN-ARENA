@@ -13,6 +13,8 @@ const RADIUS: float = 0.025
 const HEIGHT: float = 0.008
 const BODY_Y: float = 0.018
 const TIP_RADIUS: float = 0.0025
+# Shaft between tip and body, for top-to-top contact only (contact_parts).
+const SHAFT_RADIUS: float = 0.0025
 
 # "parts" mass model: tip sphere + body disc + weight disc. The weight
 # disc height is solved from the case's target centre of mass; centre
@@ -291,6 +293,20 @@ func touching_other_top() -> bool:
             return true
     return false
 
+
+# M2.1: deepest overlap the last step's analytic contacts started from (m,
+# 0 if none), x with the arena and y with the other top; the same
+# -separation the collector records as top-top penetration.
+func last_overlaps() -> Vector2:
+    var out := Vector2.ZERO
+    for c in _edge_contacts:
+        var o: float = maxf(0.0, -float(c.separation))
+        if c.other == "floor" or c.other == "edge":
+            out.x = maxf(out.x, o)
+        else:
+            out.y = maxf(out.y, o)
+    return out
+
 # Freeze at a pose: nothing moves until launch().
 func hold(xform: Transform3D) -> void:
     _pending_launch = false
@@ -500,11 +516,24 @@ func apply_contact_change(state: PhysicsDirectBodyState3D, dv: Vector3, dl: Vect
 
 
 # Parts for top-to-top contact (TopContact): rounded discs (a disc core
-# swept by a sphere of half the thickness) and the tip sphere.
+# swept by a sphere of half the thickness), the tip sphere and the shaft
+# (a segment swept by SHAFT_RADIUS, from the top of the tip to the bottom
+# of the body).
+# M2.1: without the shaft the tip (0 to 5 mm up the axis) and the body (14
+# to 22 mm) left a 9 mm gap, and the other top's 8 mm body slid through it
+# under this one's body: the two interlocked with no contact between them.
+# The arena needs no shaft: it lies inside the hull of the tip and the
+# body, and the arena's inside is convex, so the deepest point is never on
+# it.
 func contact_parts(origin: Vector3, axis: Vector3) -> Array[Dictionary]:
+    var shaft_lo: float = 2.0 * TIP_RADIUS + SHAFT_RADIUS
+    var shaft_hi: float = BODY_Y - HEIGHT * 0.5
     var out: Array[Dictionary] = [
         {"part": "tip", "center": origin + axis * TIP_RADIUS, "axis": axis,
             "core_radius": 0.0, "sweep": TIP_RADIUS},
+        {"part": "shaft", "center": origin + axis * (0.5 * (shaft_lo + shaft_hi)),
+            "axis": axis, "core_radius": 0.0, "core_half": 0.5 * (shaft_hi - shaft_lo),
+            "sweep": SHAFT_RADIUS},
         {"part": "body", "center": origin + axis * BODY_Y, "axis": axis,
             "core_radius": RADIUS - HEIGHT * 0.5, "sweep": HEIGHT * 0.5},
     ]

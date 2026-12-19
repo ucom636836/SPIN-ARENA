@@ -22,6 +22,12 @@ extends Node3D
 #   shots=<dir>    with autoplay, in a window: hold the aim for 1 s, save
 #                  screenshots (aim, 0.3 s, 1 s, 3 s, result) and print frame
 #                  times of the battle
+#   player=<deg>,<m/s>,<rpm>   with autoplay: the player's launch (M2.1 sweep)
+#   cpu=<deg>,<m/s>,<rpm>      the CPU's launch instead of its seed's
+#
+# Each battle prints a `check` line (M2.1): the deepest overlap the
+# contacts started from (arena, other top), the fastest top, how far a top
+# got from the centre, and whether every state stayed finite.
 
 const BASE_CASE := "res://resources/test_cases/a5_02_fall_flat.tres"
 
@@ -83,6 +89,15 @@ var aim_hold_s: float = 0.0
 var _shot_times: Array[float] = []
 var _frame_ms: Array[float] = []
 var _result_wait: int = -1
+var player_launch: PackedFloat64Array = []
+var cpu_launch: PackedFloat64Array = []
+var _max_arena_overlap: float = 0.0
+var _max_top_overlap: float = 0.0
+var _arena_overlap_t: float = 0.0
+var _top_overlap_t: float = 0.0
+var _max_speed: float = 0.0
+var _max_radius: float = 0.0
+var _finite: bool = true
 
 
 func _ready() -> void:
@@ -94,6 +109,8 @@ func _ready() -> void:
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
     if not shots_dir.is_empty():
         DirAccess.make_dir_recursive_absolute(shots_dir)
+    player_launch = _parse_launch(str(args.get("player", "")))
+    cpu_launch = _parse_launch(str(args.get("cpu", "")))
 
     base_case = load(BASE_CASE)
     _build_world()
@@ -109,6 +126,17 @@ func _parse_args() -> Dictionary:
         else:
             args[a] = true
     return args
+
+
+# "<deg>,<m/s>,<rpm>" -> [deg, m/s, rpm]; empty if not given. Speed and spin
+# are clamped to the player's ranges.
+func _parse_launch(s: String) -> PackedFloat64Array:
+    var parts := s.split(",")
+    if parts.size() != 3:
+        return PackedFloat64Array()
+    return PackedFloat64Array([float(parts[0]),
+        clampf(float(parts[1]), SPEED_MIN, SPEED_MAX),
+        clampf(float(parts[2]), RPM_MIN, RPM_MAX)])
 
 
 # ========================================
@@ -290,6 +318,14 @@ func _new_battle() -> void:
         aim_deg = 180.0 + rng.randf_range(-35.0, 35.0)
         player_speed = rng.randf_range(0.6, 1.6)
         spin_rpm = roundf(rng.randf_range(1000.0, 2600.0) / RPM_STEP) * RPM_STEP
+        if not player_launch.is_empty():
+            aim_deg = player_launch[0]
+            player_speed = player_launch[1]
+            spin_rpm = player_launch[2]
+    if not cpu_launch.is_empty():
+        cpu_aim_deg = cpu_launch[0]
+        cpu_speed = cpu_launch[1]
+        cpu_rpm = cpu_launch[2]
 
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
@@ -331,6 +367,11 @@ func _launch() -> void:
     test.top2_launch_rpm = cpu_rpm
     test.top2_launch_linear_velocity = cpu_dir * cpu_speed
     judge = BattleJudge.new(test)
+    _max_arena_overlap = 0.0
+    _max_top_overlap = 0.0
+    _max_speed = 0.0
+    _max_radius = 0.0
+    _finite = true
     hold_steps = 0
     pending_launch = true
     phase = Phase.BATTLE
@@ -361,6 +402,20 @@ func _physics_process(delta: float) -> void:
     if touching and not _was_touching:
         hits += 1
     _was_touching = touching
+    for top in [player, cpu]:
+        var o: Vector2 = top.last_overlaps()
+        if o.x > _max_arena_overlap:
+            _max_arena_overlap = o.x
+            _arena_overlap_t = t
+        if o.y > _max_top_overlap:
+            _max_top_overlap = o.y
+            _top_overlap_t = t
+        _max_speed = maxf(_max_speed, top.linear_velocity.length())
+        var p: Vector3 = top.global_position
+        _max_radius = maxf(_max_radius, Vector2(p.x, p.z).length())
+        if not (p.is_finite() and top.linear_velocity.is_finite()
+                and top.angular_velocity.is_finite()):
+            _finite = false
     judge.add(1, step, t, player.current_rpm(), player.body_on_floor())
     judge.add(2, step, t, cpu.current_rpm(), cpu.body_on_floor())
     if judge.finished():
@@ -383,6 +438,10 @@ func _end_battle() -> void:
     print("battle seed=%d player=(%.0f deg, %.2f m/s, %.0f rpm) cpu=(%.0f deg, %.2f m/s, %.0f rpm) hits=%d -> %s" % [
         seed_value, aim_deg, player_speed, spin_rpm, cpu_aim_deg, cpu_speed,
         cpu_rpm, hits, judge.summary()])
+    print("check seed=%d arena_overlap=%.4f mm (t=%.3f s) top_overlap=%.4f mm (t=%.3f s) max_speed=%.3f m/s max_radius=%.4f m finite=%s" % [
+        seed_value, _max_arena_overlap * 1000.0, _arena_overlap_t,
+        _max_top_overlap * 1000.0, _top_overlap_t,
+        _max_speed, _max_radius, _finite])
     if not _frame_ms.is_empty():
         var sorted_ms := _frame_ms.duplicate()
         sorted_ms.sort()

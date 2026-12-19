@@ -88,8 +88,11 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
     var rows: Array[Dictionary] = []
     for pa in me.contact_parts(sa.transform.origin, rot_a.y):
         for pb in other.contact_parts(sb.transform.origin, rot_b.y):
-            var bound: float = (float(pa.core_radius) + float(pa.sweep)
-                + float(pb.core_radius) + float(pb.sweep))
+            # Bounding spheres: a disc's radius, or a segment's half length.
+            var bound: float = (maxf(float(pa.core_radius), float(pa.get("core_half", 0.0)))
+                + float(pa.sweep)
+                + maxf(float(pb.core_radius), float(pb.get("core_half", 0.0)))
+                + float(pb.sweep))
             if Vector3(pa.center).distance_to(pb.center) > bound + reach:
                 continue
             var hit: Dictionary = _closest(pa, pb)
@@ -169,6 +172,26 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
         if not changed:
             break
 
+    # M2.1: depth beyond the arena's slop is removed by moving the two tops
+    # apart along the normal, half each (equal masses: the pair's centre of
+    # mass stays, no velocity is added), as _solve_edge does for the arena.
+    # The step's finite rotation drives two curved surfaces in sustained
+    # contact into each other a little every step, and target 0 never
+    # lifts them back: rims rubbing at about 10 m/s sank 0.005 mm per step,
+    # to 0.8 mm, in a battle.
+    var shift := Vector3.ZERO   # of a relative to b
+    for c in rows:
+        var depth: float = float(c.depth) - shift.dot(c.n)
+        if depth > DiagnosticTop.ARENA_SLOP:
+            shift += c.n * (depth - DiagnosticTop.ARENA_SLOP)
+    if shift != Vector3.ZERO:
+        var xa: Transform3D = sa.transform
+        xa.origin += shift * 0.5
+        sa.transform = xa
+        var xb: Transform3D = sb.transform
+        xb.origin -= shift * 0.5
+        sb.transform = xb
+
     var mine: Array[Dictionary] = []
     var theirs: Array[Dictionary] = []
     for c in rows:
@@ -224,12 +247,17 @@ func _closest(pa: Dictionary, pb: Dictionary) -> Dictionary:
     return {"depth": depth, "normal": n, "point": (surf_a + surf_b) * 0.5}
 
 
-# Nearest point of a part's core (a disc, or a point) to p.
+# Nearest point of a part's core (a disc, a segment along the axis of half
+# length core_half, or a point) to p.
 static func _project(part: Dictionary, p: Vector3) -> Vector3:
     var c: Vector3 = part.center
     var r: float = part.core_radius
     if r <= 0.0:
-        return c
+        var half: float = part.get("core_half", 0.0)
+        if half <= 0.0:
+            return c
+        var ax: Vector3 = part.axis
+        return c + ax * clampf((p - c).dot(ax), -half, half)
     var axis: Vector3 = part.axis
     var q: Vector3 = p - axis * (p - c).dot(axis)
     var d: Vector3 = q - c
