@@ -14,6 +14,8 @@ Plan and progress: `../docs/M2_PLAN.md`.
   `godot --path m03b res://scenes/game/battle.tscn`.
 - `-- autoplay battles=6 seed=1` picks the player's launch like the CPU's
   and prints every result (works with `--headless`).
+- `aim=<s>` (with autoplay) holds the aim this long before launching, as a
+  player would; the launch is then not on the frame that builds the arena.
 - `shots=<dir>` (with autoplay, in a window) holds the aim for 1 s, saves
   screenshots at the aim, 0.3, 1 and 3 s and the result, and prints the
   battle's frame times.

@@ -191,6 +191,7 @@ func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
 func _closest(pa: Dictionary, pb: Dictionary) -> Dictionary:
     var qa: Vector3 = pa.center
     var qb: Vector3 = pb.center
+    var last_moved: float = INF
     for k in PROJECTIONS:
         # Both from the previous pair (not b from a's new point), so the
         # result does not depend on which top is a: alternating in a fixed
@@ -203,6 +204,14 @@ func _closest(pa: Dictionary, pb: Dictionary) -> Dictionary:
         qb = nb
         if moved < 1e-10:
             break
+        # Vector3 is single precision: at the arena's coordinates (about
+        # 0.05 m) one step is a few 1e-9 m, so a converged pair can keep
+        # moving by a step or two and never pass the test above (M2: rim to
+        # rim pairs ran all 1000 projections, converged after 20 to 40).
+        # Below 0.1 um a move that no longer shrinks is that rounding.
+        if moved < 1e-7 and moved >= last_moved:
+            break
+        last_moved = moved
     var d: Vector3 = qa - qb
     var dist: float = d.length()
     if dist < 1e-9:

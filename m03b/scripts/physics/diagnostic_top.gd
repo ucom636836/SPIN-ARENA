@@ -626,9 +626,13 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     # momentum for tau. finish_step then gives the engine the blend of the
     # motion before and after it (_hand_over_impact).
     var tau_min: float = -1.0
+    # Deepest points at the start-of-step pose; with no impact predicted
+    # the rows below are built at this same pose, so they reuse them.
+    var hits0: Array[Dictionary] = []
     if gyro:
         for p in parts:
             var hit0: Dictionary = _part_deepest(p[1], axis, p)
+            hits0.append(hit0)
             if hit0.is_empty():
                 continue
             var s0: float = -float(hit0.depth)
@@ -650,8 +654,13 @@ func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
         parts = near.map(func(i): return all_s[i])
 
     var rows: Array[Dictionary] = []
-    for p in parts:
-        var hit: Dictionary = _part_deepest(p[1], rot_s.y, p)
+    for pi in parts.size():
+        var p: Array = parts[pi]
+        var hit: Dictionary
+        if tau_min < 0.0 and pi < hits0.size():
+            hit = hits0[pi]
+        else:
+            hit = _part_deepest(p[1], rot_s.y, p)
         if hit.is_empty():
             continue
         var com_hit: Vector3 = com_s
@@ -847,6 +856,24 @@ func _arena_deepest(center: Vector3, axis: Vector3, radius: float,
         c.depth = float(c.depth) + radius
         c.point = center - c.normal * radius
         return c
+    # Shortcut (performance, M2): on a flat floor, a disc that lies wholly
+    # inside the flat part (every point at a radius below where the fillet
+    # starts) meets only the floor and, behind it, the plane of the wall.
+    # The first start below is straight down: it lands on the disc's
+    # lowest point, whose floor normal sends it straight down again, so it
+    # stops there. Every other start that lands on the floor ends at that
+    # same point, and one that lands on the wall's plane is at least a
+    # fillet's width away from it, so it cannot be deeper than a lowest
+    # point less than that above the floor. The search below then returns
+    # exactly this point; take it directly in that case.
+    if arena.dish_radius <= 0.0:
+        var rho_max: float = Vector2(center.x, center.z).length() \
+            + sqrt(radius * radius + half_h * half_h)
+        if rho_max < arena._cx:
+            var low: Vector3 = _support(center, axis, radius, half_h, sphere, Vector3.DOWN)
+            var low_hit: Dictionary = arena.surface(low)
+            if float(low_hit.depth) > -arena.fillet:
+                return low_hit
     var out_dir := Vector3(center.x, 0.0, center.z)
     out_dir = out_dir.normalized() if out_dir.length() > 1e-9 else Vector3.RIGHT
     var starts: Array[Vector3] = []

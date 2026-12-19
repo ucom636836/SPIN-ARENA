@@ -17,6 +17,8 @@ extends Node3D
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
 #   battles=<n>    with autoplay: battles to run, then quit (default 1)
+#   aim=<s>        with autoplay: hold the aim this long before launching, as
+#                  a player would (default 0, or 1 with shots)
 #   shots=<dir>    with autoplay, in a window: hold the aim for 1 s, save
 #                  screenshots (aim, 0.3 s, 1 s, 3 s, result) and print frame
 #                  times of the battle
@@ -77,6 +79,7 @@ var hits: int = 0
 var _was_touching: bool = false
 var shots_dir: String = ""
 var _aim_wait: float = 0.0
+var aim_hold_s: float = 0.0
 var _shot_times: Array[float] = []
 var _frame_ms: Array[float] = []
 var _result_wait: int = -1
@@ -88,6 +91,7 @@ func _ready() -> void:
     autoplay = args.has("autoplay")
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
+    aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
     if not shots_dir.is_empty():
         DirAccess.make_dir_recursive_absolute(shots_dir)
 
@@ -302,7 +306,7 @@ func _new_battle() -> void:
     result_label.text = ""
     _shot_times = [0.3, 1.0, 3.0]
     _frame_ms = []
-    _aim_wait = 1.0 if not shots_dir.is_empty() else 0.0
+    _aim_wait = aim_hold_s
     if autoplay and _aim_wait <= 0.0:
         _launch()
 
