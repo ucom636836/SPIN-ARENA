@@ -307,6 +307,24 @@ func last_overlaps() -> Vector2:
             out.y = maxf(out.y, o)
     return out
 
+
+# M2.3: the last step's contacts with the other top, for the impact
+# display: impulse on this top summed (N s) and the mean contact point;
+# empty if none. Read only.
+func other_top_impulse() -> Dictionary:
+    var j := Vector3.ZERO
+    var p := Vector3.ZERO
+    var n: int = 0
+    for c in _edge_contacts:
+        if c.other == "floor" or c.other == "edge":
+            continue
+        j += c.impulse
+        p += c.position
+        n += 1
+    if n == 0:
+        return {}
+    return {"impulse": j, "point": p / n}
+
 # Freeze at a pose: nothing moves until launch().
 func hold(xform: Transform3D) -> void:
     _pending_launch = false

@@ -1,4 +1,4 @@
-## M2.0–M2.1 (playable prototype)
+## M2.0–M2.3 (playable prototype)
 
 Plan and progress: `../docs/M2_PLAN.md`.
 
@@ -28,6 +28,12 @@ Plan and progress: `../docs/M2_PLAN.md`.
 - M2.1: the tops have a shaft (radius 2.5 mm, from 7.5 to 14 mm) between
   the tip and the body, and `TopContact` pushes overlapping tops apart
   after the impulses (down to `ARENA_SLOP`), as the arena contact does.
+- M2.2: the CPU's launch ranges are the `CPU_*` constants, drawn in
+  `_random_launch()`.
+- M2.3: spin and tilt gauges for both tops (the tilt bar ends where the
+  body's rim reaches a flat floor, 29.2 deg), a ring at each top-to-top
+  contact sized by the speed change it gives (`other_top_impulse()`), and
+  a result panel. Display only: it reads the tops and never writes them.
 
 ## M1.4 (high-speed collisions)
 

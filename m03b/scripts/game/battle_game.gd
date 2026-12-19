@@ -110,6 +110,22 @@ var _max_speed: float = 0.0
 var _max_radius: float = 0.0
 var _finite: bool = true
 
+# M2.3 display; reads the simulation, never writes it.
+const HIT_RING_LIFE_S := 0.5
+const HIT_TEXT_S := 1.5
+const LOW_RPM_HINT := 300.0       # 5 x the judge's stop_rpm
+var _fall_tilt_deg: float = 30.0   # set in _build_world
+var _gauges := {}                  # top -> {"rpm": ProgressBar, "tilt": ProgressBar, "text": Label}
+var result_detail: Label
+var result_panel: PanelContainer
+var _rings: Array[Dictionary] = [] # {"node", "age", "radius"}
+var _in_hit: bool = false
+var _hit_j := Vector3.ZERO         # impulse on the player over this contact
+var _hit_ring: Dictionary = {}
+var _last_hit_dv: float = 0.0
+var _last_hit_age: float = INF
+var _max_hit_dv: float = 0.0
+
 
 func _ready() -> void:
     var args := _parse_args()
@@ -226,13 +242,181 @@ func _build_world() -> void:
     hud.position = Vector2(16, 12)
     hud.add_theme_font_size_override("font_size", 18)
     ui.add_child(hud)
+    # Result: a dark panel at the top centre, shown only after a battle.
+    result_panel = PanelContainer.new()
+    var rbg := StyleBoxFlat.new()
+    rbg.bg_color = Color(0.0, 0.0, 0.0, 0.7)
+    rbg.set_content_margin_all(16)
+    rbg.set_corner_radius_all(8)
+    result_panel.add_theme_stylebox_override("panel", rbg)
+    var rbox := VBoxContainer.new()
+    result_panel.add_child(rbox)
     result_label = Label.new()
     result_label.add_theme_font_size_override("font_size", 40)
     result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-    result_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
-    result_label.position = Vector2(-300, 80)
-    result_label.size = Vector2(600, 60)
-    ui.add_child(result_label)
+    rbox.add_child(result_label)
+    result_detail = Label.new()
+    result_detail.add_theme_font_size_override("font_size", 18)
+    result_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    rbox.add_child(result_detail)
+    ui.add_child(result_panel)
+    result_panel.visible = false
+
+    # Draw one ring under the floor from the start, so its shader is
+    # compiled before the first impact rather than during it.
+    var warm: Dictionary = _spawn_ring(Vector3(0.0, -0.05, 0.0))
+    _rings.erase(warm)
+    (warm.node as Node3D).scale = Vector3.ONE * 0.01
+
+    # The body's lower rim reaches a flat floor at this tilt, the tip
+    # still on it: tan = (BODY_Y - HEIGHT / 2) / RADIUS, 29.2 deg.
+    _fall_tilt_deg = rad_to_deg(atan2(
+        DiagnosticTop.BODY_Y - DiagnosticTop.HEIGHT * 0.5, DiagnosticTop.RADIUS))
+    _add_gauges(ui, player, "你", Color(0.15, 0.6, 1.0), false)
+    _add_gauges(ui, cpu, "CPU", Color(1.0, 0.3, 0.25), true)
+
+
+# A panel in a bottom corner: name, spin and tilt bars.
+func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
+        color: Color, right: bool) -> void:
+    var panel := PanelContainer.new()
+    var bg := StyleBoxFlat.new()
+    bg.bg_color = Color(0.0, 0.0, 0.0, 0.45)
+    bg.set_content_margin_all(10)
+    bg.set_corner_radius_all(6)
+    panel.add_theme_stylebox_override("panel", bg)
+    var box := VBoxContainer.new()
+    box.custom_minimum_size = Vector2(260, 0)
+    panel.add_child(box)
+    var name_label := Label.new()
+    name_label.text = title
+    name_label.add_theme_font_size_override("font_size", 20)
+    name_label.add_theme_color_override("font_color", color)
+    box.add_child(name_label)
+    var text := Label.new()
+    text.add_theme_font_size_override("font_size", 16)
+    box.add_child(text)
+    var bars := {}
+    for key in ["rpm", "tilt"]:
+        var bar := ProgressBar.new()
+        bar.show_percentage = false
+        bar.custom_minimum_size = Vector2(240, 12)
+        bar.max_value = RPM_MAX if key == "rpm" else _fall_tilt_deg
+        var fill := StyleBoxFlat.new()
+        fill.bg_color = color
+        bar.add_theme_stylebox_override("fill", fill)
+        var back := StyleBoxFlat.new()
+        back.bg_color = Color(1.0, 1.0, 1.0, 0.12)
+        bar.add_theme_stylebox_override("background", back)
+        box.add_child(bar)
+        bars[key] = bar
+    ui.add_child(panel)
+    panel.set_anchors_and_offsets_preset(
+        Control.PRESET_BOTTOM_RIGHT if right else Control.PRESET_BOTTOM_LEFT,
+        Control.PRESET_MODE_MINSIZE, 16)
+    _gauges[top] = {"rpm": bars.rpm, "tilt": bars.tilt, "text": text}
+
+
+func _update_gauges() -> void:
+    for top in _gauges:
+        var g: Dictionary = _gauges[top]
+        var rpm: float = top.current_rpm()
+        var tilt: float = top.current_tilt_deg()
+        g.rpm.value = rpm
+        g.tilt.value = minf(tilt, _fall_tilt_deg)
+        # Tilt bar from green to red as the rim nears the floor.
+        var f: float = clampf(tilt / _fall_tilt_deg, 0.0, 1.0)
+        var fill := g.tilt.get_theme_stylebox("fill") as StyleBoxFlat
+        fill.bg_color = Color(0.3, 0.85, 0.35).lerp(Color(1.0, 0.25, 0.2), f)
+        var notes: PackedStringArray = []
+        if top.body_on_floor():
+            notes.append("本體觸地")
+        if phase != Phase.AIM and rpm < LOW_RPM_HINT:
+            notes.append("快停了")
+        g.text.text = "%5.0f RPM    傾斜 %4.1f°  %s" % [rpm, tilt, " ".join(notes)]
+
+
+# Impacts: a ring at the contact, sized by the speed change the contact
+# gives the player's top (|impulse| / mass, the same for the CPU's). One
+# ring per contact; it grows while the tops touch, then fades.
+func _track_hits() -> void:
+    var info: Dictionary = player.other_top_impulse()
+    if info.is_empty():
+        if _in_hit:
+            _in_hit = false
+            _max_hit_dv = maxf(_max_hit_dv, _last_hit_dv)
+        return
+    if not _in_hit:
+        _in_hit = true
+        _hit_j = Vector3.ZERO
+        _hit_ring = _spawn_ring(_ring_point(info.point))
+    _hit_j += info.impulse
+    (_hit_ring.node as Node3D).position = _ring_point(info.point)   # follows a sliding contact
+    _last_hit_dv = _hit_j.length() / DiagnosticTop.MASS
+    _last_hit_age = 0.0
+    _hit_ring.radius = 0.012 + 0.012 * minf(_last_hit_dv, 3.0)
+    _hit_ring.age = 0.0
+    _max_hit_dv = maxf(_max_hit_dv, _last_hit_dv)
+
+
+# Above the top faces, so the bodies do not hide the ring.
+func _ring_point(p: Vector3) -> Vector3:
+    return Vector3(p.x, maxf(p.y, DiagnosticTop.BODY_Y + DiagnosticTop.HEIGHT * 0.5 + 0.001), p.z)
+
+
+func _spawn_ring(point: Vector3) -> Dictionary:
+    var ring := MeshInstance3D.new()
+    var mesh := TorusMesh.new()
+    mesh.inner_radius = 0.85
+    mesh.outer_radius = 1.0
+    mesh.rings = 32
+    ring.mesh = mesh
+    var mat := StandardMaterial3D.new()
+    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    mat.albedo_color = Color(1.0, 0.95, 0.5, 1.0)
+    ring.material_override = mat
+    ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    ring.position = point
+    add_child(ring)
+    var r := {"node": ring, "age": 0.0, "radius": 0.012}
+    _rings.append(r)
+    return r
+
+
+func _update_rings(delta: float) -> void:
+    for r in _rings.duplicate():
+        r.age += delta
+        var node: MeshInstance3D = r.node
+        if r.age >= HIT_RING_LIFE_S:
+            node.queue_free()
+            _rings.erase(r)
+            continue
+        var f: float = r.age / HIT_RING_LIFE_S
+        var s: float = r.radius * (1.0 + 0.6 * f)
+        node.scale = Vector3(s, s * 0.3, s)
+        var mat := node.material_override as StandardMaterial3D
+        var c: Color = mat.albedo_color
+        c.a = 1.0 - f
+        mat.albedo_color = c
+
+
+func _place_result_panel() -> void:
+    result_panel.reset_size()
+    var view: Vector2 = get_viewport().get_visible_rect().size
+    result_panel.position = Vector2((view.x - result_panel.size.x) * 0.5, 60.0)
+
+
+func _clear_hits() -> void:
+    for r in _rings:
+        (r.node as Node).queue_free()
+    _rings.clear()
+    _in_hit = false
+    _hit_j = Vector3.ZERO
+    _hit_ring = {}
+    _last_hit_dv = 0.0
+    _last_hit_age = INF
+    _max_hit_dv = 0.0
 
 
 # Colour the top's body and add a stripe across its top face, so its spin
@@ -362,6 +546,9 @@ func _new_battle() -> void:
     charging = false
     phase = Phase.AIM
     result_label.text = ""
+    result_detail.text = ""
+    result_panel.visible = false
+    _clear_hits()
     _shot_times = [0.3, 1.0, 3.0]
     _frame_ms = []
     _aim_wait = aim_hold_s
@@ -424,6 +611,7 @@ func _physics_process(delta: float) -> void:
     if touching and not _was_touching:
         hits += 1
     _was_touching = touching
+    _track_hits()
     for top in [player, cpu]:
         var o: Vector2 = top.last_overlaps()
         if o.x > _max_arena_overlap:
@@ -457,6 +645,16 @@ func _end_battle() -> void:
     var why := {"fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
+    var d: PackedStringArray = []
+    d.append("時間 %.2f 秒    碰撞 %d 次    最大撞擊 %.2f m/s" % [judge.end_time, hits, _max_hit_dv])
+    d.append("你    發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+        aim_deg, player_speed, spin_rpm, player.current_rpm(), player.current_tilt_deg()])
+    d.append("CPU  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+        cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
+    d.append("按 R 開始下一場")
+    result_detail.text = "\n".join(d)
+    result_panel.visible = true
+    _place_result_panel.call_deferred()   # after the labels resize
     print("battle seed=%d player=(%.0f deg, %.2f m/s, %.0f rpm) cpu=(%.0f deg, %.2f m/s, %.0f rpm) hits=%d -> %s" % [
         seed_value, aim_deg, player_speed, spin_rpm, cpu_aim_deg, cpu_speed,
         cpu_rpm, hits, judge.summary()])
@@ -529,8 +727,11 @@ func _process(delta: float) -> void:
         if charging:
             charge_t += delta
             charge = 0.5 - 0.5 * cos(TAU * charge_t / CHARGE_PERIOD_S)
+    _update_rings(delta)
+    _last_hit_age += delta
     _update_arrow()
     _update_hud()
+    _update_gauges()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -580,9 +781,9 @@ func _update_hud() -> void:
             var t: float = 0.0
             if launch_frame >= 0 and not pending_launch:
                 t = float(Engine.get_physics_frames() - launch_frame) / test.physics_hz
+            if phase == Phase.RESULT and judge != null and judge.end_time >= 0.0:
+                t = judge.end_time   # the tops keep moving; the battle does not
             lines.append("時間 %.1f / %.0f 秒    碰撞 %d 次" % [minf(t, 30.0), test.battle_time_limit_s, hits])
-            lines.append("你   %5.0f RPM  傾斜 %4.1f°" % [player.current_rpm(), player.current_tilt_deg()])
-            lines.append("CPU  %5.0f RPM  傾斜 %4.1f°" % [cpu.current_rpm(), cpu.current_tilt_deg()])
-            if phase == Phase.RESULT:
-                lines.append("按 R 開始下一場")
+            if _last_hit_age < HIT_TEXT_S:
+                lines.append("撞擊！速度變化 %.2f m/s" % _last_hit_dv)
     hud.text = "\n".join(lines)
