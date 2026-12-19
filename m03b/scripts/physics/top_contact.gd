@@ -26,6 +26,11 @@ const PROJECTIONS: int = 1000
 # Pairs of parts whose bounding spheres are further apart than this plus
 # what the two tops can close in one step are skipped.
 const CULL_MARGIN: float = 0.001
+# M2.4: two discs still moving after this many projections are solved by a
+# search along their rims instead (see _closest and _disc_disc).
+const DISC_FALLBACK_AFTER: int = 60
+const RIM_SAMPLES: int = 32
+const RIM_REFINE: int = 40
 
 var a: DiagnosticTop
 var b: DiagnosticTop
@@ -216,6 +221,17 @@ func _closest(pa: Dictionary, pb: Dictionary) -> Dictionary:
     var qb: Vector3 = pb.center
     var last_moved: float = INF
     for k in PROJECTIONS:
+        # M2.4: alternating projections crawl for two nearly parallel discs
+        # that overlap seen along their normals: each round trip shrinks the
+        # error only by the cosine of the angle between them (in a battle,
+        # 30 000 to 48 000 projections per 48 steps, 1.3 to 2.4 ms a step,
+        # slower than real time). Such a pair is solved along the rims.
+        if k == DISC_FALLBACK_AFTER and float(pa.core_radius) > 0.0 \
+                and float(pb.core_radius) > 0.0:
+            var pair: PackedVector3Array = _disc_disc(pa, pb)
+            qa = pair[0]
+            qb = pair[1]
+            break
         # Both from the previous pair (not b from a's new point), so the
         # result does not depend on which top is a: alternating in a fixed
         # order converges slowly for nearly parallel discs and stops at a
@@ -245,6 +261,71 @@ func _closest(pa: Dictionary, pb: Dictionary) -> Dictionary:
     var surf_a: Vector3 = qa - n * float(pa.sweep)
     var surf_b: Vector3 = qb + n * float(pb.sweep)
     return {"depth": depth, "normal": n, "point": (surf_a + surf_b) * 0.5}
+
+
+# Closest points of two discs (cores), [on a, on b]. For two discs that do
+# not cross, at least one closest point is on a rim (two interior points can
+# only be closest for parallel discs, and then a rim point is as close), so
+# the answer is the better of: a's rim against b's disc, b's rim against a's
+# disc, each a search over the rim angle (RIM_SAMPLES samples, then golden
+# section around the best). Crossing discs give distance 0 (the rims meet
+# the other disc where the line of the two planes leaves it).
+func _disc_disc(pa: Dictionary, pb: Dictionary) -> PackedVector3Array:
+    var from_a: PackedVector3Array = _rim_to_disc(pa, pb)
+    var from_b: PackedVector3Array = _rim_to_disc(pb, pa)
+    if from_a[0].distance_to(from_a[1]) <= from_b[0].distance_to(from_b[1]):
+        return from_a
+    return PackedVector3Array([from_b[1], from_b[0]])
+
+
+# The point of rim's circle nearest to disc's core, and that core's point
+# nearest to it: [on rim, on disc].
+func _rim_to_disc(rim: Dictionary, disc: Dictionary) -> PackedVector3Array:
+    var c: Vector3 = rim.center
+    var ax: Vector3 = rim.axis
+    var r: float = rim.core_radius
+    var u: Vector3 = ax.cross(Vector3.RIGHT if absf(ax.x) < 0.9 else Vector3.UP).normalized()
+    var v: Vector3 = ax.cross(u)
+    var step: float = TAU / RIM_SAMPLES
+    var best_phi: float = 0.0
+    var best_d: float = INF
+    for i in RIM_SAMPLES:
+        var phi: float = step * i
+        var p: Vector3 = c + (u * cos(phi) + v * sin(phi)) * r
+        var d: float = p.distance_to(_project(disc, p))
+        if d < best_d:
+            best_d = d
+            best_phi = phi
+    # Golden section on [best - step, best + step].
+    var lo: float = best_phi - step
+    var hi: float = best_phi + step
+    var g: float = 0.5 * (sqrt(5.0) - 1.0)
+    var x1: float = hi - g * (hi - lo)
+    var x2: float = lo + g * (hi - lo)
+    var p1: Vector3 = c + (u * cos(x1) + v * sin(x1)) * r
+    var p2: Vector3 = c + (u * cos(x2) + v * sin(x2)) * r
+    var f1: float = p1.distance_to(_project(disc, p1))
+    var f2: float = p2.distance_to(_project(disc, p2))
+    for i in RIM_REFINE:
+        if f1 <= f2:
+            hi = x2
+            x2 = x1
+            f2 = f1
+            x1 = hi - g * (hi - lo)
+            p1 = c + (u * cos(x1) + v * sin(x1)) * r
+            f1 = p1.distance_to(_project(disc, p1))
+        else:
+            lo = x1
+            x1 = x2
+            f1 = f2
+            x2 = lo + g * (hi - lo)
+            p2 = c + (u * cos(x2) + v * sin(x2)) * r
+            f2 = p2.distance_to(_project(disc, p2))
+    var phi_best: float = 0.5 * (lo + hi)
+    var q: Vector3 = c + (u * cos(phi_best) + v * sin(phi_best)) * r
+    if best_d < q.distance_to(_project(disc, q)):
+        q = c + (u * cos(best_phi) + v * sin(best_phi)) * r
+    return PackedVector3Array([q, _project(disc, q)])
 
 
 # Nearest point of a part's core (a disc, a segment along the axis of half
