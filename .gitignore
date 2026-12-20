@@ -2,3 +2,8 @@
 .godot/
 *.import
 export_presets.cfg
+
+# Native extension build output (M3); the DLL itself is committed
+native/**/*.o
+native/.sconsign*.dblite
+m03b/bin/*.a
