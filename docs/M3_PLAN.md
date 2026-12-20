@@ -77,3 +77,57 @@
 | 在 C++ 中讀寫 `PhysicsDirectBodyState3D` 的成本 | 在 GDScript 中讀一次狀態，傳入 C++，結果傳回後再寫入 |
 | 改寫後 GDScript 和 C++ 兩份程式要一起維護 | 以後修改物理時兩份一起改，並用逐呼叫比對檢查 |
 | 只有 Windows 的 DLL | M3 只支援 Windows。其他平台在需要時再編譯 |
+
+## 7. M3.1 結果：競技場的形狀計算
+
+### 7.1 改寫的範圍
+
+`native/src/arena_contact.cpp` 逐行對應以下 GDScript：
+
+- `ArenaProfile`：`_init`、`surface`、`cylinder_gap_bound`；
+- `DiagnosticTop`：`_support`、`_arena_deepest`、`_edge_surface`、`_edge_deepest`。
+
+`SpinNative` 提供 `set_arena`、`set_edge`、`arena_surface`、`arena_gap_bound`、`arena_deepest`、`edge_deepest`，目前只給比對腳本用。M3.2 才接進物理步。
+
+### 7.2 型別對應
+
+| GDScript | C++ |
+|---|---|
+| `float` 變數、`sqrt`、`absf`、`maxf` | `double`、`std::sqrt`、`std::fabs`、`std::fmax` |
+| `Vector2`、`Vector3` 的運算、`length()`、`dot()`、`cross()`、`normalized()` | godot-cpp 的同名函式，用 `float` 計算 |
+| 讀取向量分量（`p.x`） | 轉成 `double` |
+| `Vector3 * float`、`Vector3(a, b, c)`、`Vector2(a, b)` | 先把 `double` 轉成 `float` |
+| `pow(x, 2.0)` | `x * x`（見 7.3） |
+
+### 7.3 找到的差異：`pow`
+
+第一次比對 14 萬次有 2 次不同，都在碗形競技場的 `cylinder_gap_bound`，差在 `double` 的最後一位。
+
+- 原因：x = 0.3388468244075775 時，引擎的 `pow(x, 2.0)` 是正確捨入的結果，等於 `x * x`。這個 DLL 連結的 Windows UCRT `pow` 卻少了最後一位。
+- 確認：3 個 Godot 版本各用 200 萬個隨機輸入（0.001～1）檢查，引擎的 `pow(x, 2.0)` 每次都等於 `x * x`。
+- 作法：程式中 `pow` 的指數都是 2，C++ 改用 `x * x`。
+
+### 7.4 比對結果
+
+比對腳本：`m03b/scripts/tests/native_compare.gd`。
+
+- 涵蓋兩種競技場（平底，和碗形 0.4 m）的 `surface`、`cylinder_gap_bound`，以及三種零件（尖端、本體、配重）的最深點；另外涵蓋直線邊緣的最深點。
+- 輸入：點分布在地面、圓角和牆附近（包括陷入的位置）；軸向從直立到傾斜 100°。
+
+| 引擎 | 種子 1、2、3 各 35 萬次 | 結果 |
+|---|---|---|
+| Godot 4.3 | 1,050,000 次 | 0 個不同 |
+| Godot 4.4.1 | 1,050,000 次 | 0 個不同 |
+| Godot 4.8 | 1,050,000 次 | 0 個不同 |
+
+每次呼叫的時間（Godot 4.4.1，C++ 的時間包含從 GDScript 呼叫的成本）：
+
+| 函式 | GDScript | C++ |
+|---|---|---|
+| `surface` | 2.2 µs | 1.9 µs |
+| `cylinder_gap_bound` | 0.7 µs | 0.5 µs |
+| 最深點（平底） | 40 µs | 3.5 µs |
+| 最深點（碗形） | 95 µs | 5.2 µs |
+| 最深點（直線邊緣） | 40 µs | 3.8 µs |
+
+簡單的函式幾乎全是呼叫成本，最深點搜尋快了 10～18 倍。這也表示 M3.2 要把整個 `_solve_edge` 移到 C++，迴圈裡才不會一再付出呼叫成本。
