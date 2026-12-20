@@ -102,6 +102,9 @@ var edge_x: float = 0.06
 var edge_r: float = 0.03
 var edge_friction: float = 0.0
 var edge_bounce: float = 0.0
+# One solver per top. The M3.1 library has shape queries only.
+var _native_solver: Object
+var _native_checked := false
 var _edge_contacts: Array[Dictionary] = []
 # Largest projection in a run: how far the engine drove the top into the edge.
 var edge_max_shift: float = 0.0
@@ -642,7 +645,65 @@ func _step_omega(rot: Basis, l: Vector3) -> Vector3:
 # the potential energy it adds is the lift the collector already counts).
 # Impulses change v and L directly: L stays the gyroscopic integrator's
 # state, so the closed-form step that follows carries them.
+
 func _solve_edge(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
+    if not _native_checked:
+        _native_checked = true
+        var args := OS.get_cmdline_user_args()
+        if not args.has("native_contact=off") and ClassDB.class_exists("SpinNative"):
+            var candidate: Object = ClassDB.instantiate("SpinNative")
+            if candidate != null and candidate.has_method("solve_edge"):
+                _native_solver = candidate
+        if args.has("native_contact=on") and _native_solver == null:
+            push_error("native_contact=on requires SpinNative M3.2, using GDScript")
+    if _native_solver == null:
+        _solve_edge_reference(state, rot)
+        return
+
+    if arena != null:
+        _native_solver.set_arena(arena.radius, arena.fillet, arena.dish_radius)
+    else:
+        _native_solver.set_edge(edge_x, edge_r)
+    var origin := state.transform.origin
+    var gyro := _use_gyroscopic()
+    var start := state.linear_velocity
+    var result: Dictionary = _native_solver.solve_edge({
+        "rot": rot, "origin": origin, "offset": center_of_mass,
+        "parts": _edge_parts(origin, rot.y), "arena": arena != null,
+        "gyro": gyro, "l": _momentum, "w": _true_omega, "v": start,
+        "inertia": inertia, "mass": MASS, "h": _step_seconds(),
+        "gravity": _gravity_vector(), "gap": CONTACT_GAP,
+        "margin": EDGE_CULL_MARGIN, "threshold": EDGE_BOUNCE_THRESHOLD,
+        "iterations": EDGE_ITERATIONS, "touch": touch_tolerance,
+        "slop": ARENA_SLOP if arena != null else EDGE_SLOP,
+        "mu": edge_friction, "bounce": edge_bounce,
+        "floor_mu": arena_floor_friction, "floor_bounce": arena_floor_bounce,
+    })
+    if result.is_empty():
+        return
+    state.linear_velocity = result.v
+    if gyro:
+        if result.tau >= 0.0:
+            _impact_tau = result.tau
+            _impact_v_pre = start
+            _impact_v_post = result.v
+            _impact_l_pre = _momentum
+        _momentum += result.dl
+        _true_omega = _world_inverse(rot) * _momentum
+    else:
+        _true_omega = result.w
+        state.angular_velocity = _true_omega
+    var shift: Vector3 = result.shift
+    if shift != Vector3.ZERO:
+        var xf := state.transform
+        xf.origin += shift
+        state.transform = xf
+        edge_max_shift = maxf(edge_max_shift, shift.length())
+    arena_depth = result.depth
+    _edge_contacts.append_array(result.contacts)
+
+
+func _solve_edge_reference(state: PhysicsDirectBodyState3D, rot: Basis) -> void:
     var h: float = _step_seconds()
     var origin: Vector3 = state.transform.origin
     var axis: Vector3 = rot.y
