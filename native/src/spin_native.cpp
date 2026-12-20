@@ -23,6 +23,7 @@ Dictionary hit_to_dict(const spin::Hit &h, bool with_piece) {
 
 void SpinNative::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("version"), &SpinNative::version);
+	ClassDB::bind_method(D_METHOD("solve_edge", "input"), &SpinNative::solve_edge);
 	ClassDB::bind_method(D_METHOD("set_arena", "radius", "fillet", "dish_radius"), &SpinNative::set_arena);
 	ClassDB::bind_method(D_METHOD("set_edge", "x", "r"), &SpinNative::set_edge);
 	ClassDB::bind_method(D_METHOD("arena_surface", "p"), &SpinNative::arena_surface);
@@ -32,7 +33,7 @@ void SpinNative::_bind_methods() {
 }
 
 String SpinNative::version() const {
-	return "spin_native 0.2";
+	return "spin_native 0.3";
 }
 
 void SpinNative::set_arena(double p_radius, double p_fillet, double p_dish_radius) {
