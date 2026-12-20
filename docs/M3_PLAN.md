@@ -131,3 +131,24 @@
 | 最深點（直線邊緣） | 40 µs | 3.8 µs |
 
 簡單的函式幾乎全是呼叫成本，最深點搜尋快了 10～18 倍。這也表示 M3.2 要把整個 `_solve_edge` 移到 C++，迴圈裡才不會一再付出呼叫成本。
+## 8. M3.2 競技場接觸移植與驗證
+
+`native/src/edge_solver.cpp` 接續 M3.1 的形狀查詢，計算近場篩選、最早撞擊時刻、自由轉動與步進角速度、法向與摩擦衝量、位置修正及接觸紀錄。DiagnosticTop 負責讀寫物理狀態。未改動陀螺間的 TopContact、參數與基準檔。
+
+預設載入支援 solve_edge 的 SpinNative 0.3。缺少擴充或僅有 M3.1 時自動使用 GDScript。Godot 的 `--` 後可加 `native_contact=off` 強制參考版，或 `native_contact=on` 要求原生版（若回退會報錯）。
+
+### 8.1 實測環境與限制
+
+Linux x86_64，Godot 4.8 stable，godot-cpp godot-4.3-stable，GCC 編譯測試用 .so，關閉浮點收縮及 fast-math。以下為 Linux 實測。Windows DLL 由 LLVM-MinGW 20261215 UCRT x64 交叉編譯，使用相同 godot-cpp 標籤與浮點選項，靜態連結 C++ 執行庫。已核對 PE 匯出 spin_native_init 和相依項，尚未在 Windows 載入或跑對戰。DLL SHA-256 為 `e808433aa90b462503f3fcf8520e0c1baaf867bbbb571f8c24b20998cb25fc13`。
+
+### 8.2 結果
+
+| 引擎 | GDScript | C++ | 各版對基準超差 |
+| --- | --- | --- | --- |
+| Jolt（jolt_override.cfg，頻率 ×2） | 103/103 通過 | 103/103 通過 | 0/1122 |
+| GodotPhysics3D | 97/103 通過 | 97/103 通過 | 4/1122 |
+
+- GodotPhysics3D 未通過案例兩版皆為 A1-01、A3-06、A3-07、A4-06、A4-07、B3-P2。另有 B2-03 倒地時間 28.314583 → 28.429167 s、穩定時間 28.227083 → 28.341667 s，B3-01 能量回升比 1.303e-4 → 4.676e-7、穿透 0.1155 → 0.2004 mm 超差。以相同 fixed-fps 15 關閉原生重跑這兩案，摘要逐字一致。兩案未啟用解析接觸。原因未確定，保留原基準。
+- 完整套件 GodotPhysics3D 參考版用正常時鐘、原生版 fixed-fps 15，Jolt 兩版 fixed-fps 60。兩版摘要不同的案例為 GodotPhysics3D B1-A01、A02、B01、B02、C01、C02、C03（皆屬 B1）以及 Jolt B1-C01。這些案例使用引擎碰撞形狀，數值在基準容差內。使用解析接觸的案例摘要相同。
+- GodotPhysics3D，fixed-fps 60，每場獨立行程，種子 1–40 與 M2.1 全部 72 組發射，兩版共 112 對 battle 及 check 行逐字一致，全部 finite=true。M3.1 形狀複測 7000 次無差異。
+- 仍待確認 Windows 實機結果及上述基準差異。從根目錄執行 `python native/verify_m32.py godot`（可代入 Godot 4.4+ console 執行檔路徑），在暫存副本以 fixed-fps 60 比對兩個引擎、40 個種子及 72 組發射。任何摘要差異或超差都會列出並傳回非零狀態。
