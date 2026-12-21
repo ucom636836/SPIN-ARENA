@@ -22,6 +22,8 @@ protected:
 public:
 	String version() const;
 	Dictionary solve_edge(const Dictionary &input) const;
+	Dictionary solve_pair(const Dictionary &a, const Dictionary &b, const Dictionary &settings) const;
+	Dictionary closest_pair(const Dictionary &a, const Dictionary &b) const;
 
 	// M3.1: shape queries, for the call-by-call comparison with GDScript.
 	void set_arena(double p_radius, double p_fillet, double p_dish_radius);
