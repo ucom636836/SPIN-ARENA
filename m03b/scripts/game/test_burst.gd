@@ -47,6 +47,10 @@ func run() -> void:
         assert(game.debris.size() == (2 if same else 1))
         assert(not game.player.visible and game.cpu.visible != same)
         await create_timer(0.75).timeout
+        if game.fx:
+            for group in game.debris:
+                assert(group.motion.is_running())
+            await create_timer(0.85).timeout
         for group in game.debris:
             assert(group.pieces.size() == 3 and not group.motion.is_running())
             assert(is_equal_approx(group.pieces[0].position.y, 0.004))

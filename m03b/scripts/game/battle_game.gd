@@ -169,6 +169,8 @@ var pending_launch: bool = false
 const Circuit := preload("res://scripts/game/circuit.gd")
 const BattleAudio := preload("res://scripts/game/battle_audio.gd")
 var audio: BattleAudio
+const BattleFX := preload("res://scripts/game/battle_fx.gd")
+var fx: BattleFX
 var circuit := Circuit.new()
 var league := true
 var departures: Array[Tween] = []
@@ -234,6 +236,9 @@ func _ready() -> void:
         audio = BattleAudio.new()
         audio.muted = args.has("mute")
         add_child(audio)
+        if not args.has("no_fx"):
+            fx = BattleFX.new()
+            add_child(fx)
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -717,6 +722,8 @@ func _new_battle(restart := false) -> void:
     departures.clear()
     if audio:
         audio.clear()
+    if fx:
+        fx.reset()
     circuit.begin(restart)
     for model in debris:
         model.free()
@@ -863,6 +870,8 @@ func _physics_process(delta: float) -> void:
     _was_touching = touching
     var previous_contact := _in_hit
     _track_hits()
+    if fx and _in_hit and not previous_contact:
+        fx.impact(_hit_ring.node.position, _last_hit_dv, t)
     if audio and _in_hit and not previous_contact:
         audio.hit(t, _last_hit_dv)
     if league and _in_hit and not previous_contact:
@@ -900,6 +909,8 @@ func _physics_process(delta: float) -> void:
         for i in 2:
             var previous: int = circuit.triggers[i]
             circuit.rail(player if i == 0 else cpu, i, t)
+            if fx and t <= circuit.boosted[i]:
+                fx.trace(i, player.global_transform if i == 0 else cpu.global_transform, t)
             if audio and circuit.triggers[i] != previous:
                 audio.cue("rail", -16.0, 1.0 if i == 0 else 0.83)
 
@@ -961,6 +972,13 @@ func _end_battle() -> void:
     if _benchmark:
         _report_benchmark(Time.get_ticks_usec() - _start_us)
     phase = Phase.RESULT
+    # Slow only the visual departure and debris after the deciding tick.
+    if fx and (not departures.is_empty() or not debris.is_empty()):
+        fx.speed = BattleFX.FINISH_SPEED
+        for tween in departures:
+            tween.set_speed_scale(fx.speed)
+        for model in debris:
+            model.motion.set_speed_scale(fx.speed)
     var text: String
     match judge.winner:
         0:
@@ -1078,7 +1096,9 @@ func _process(delta: float) -> void:
         if charging:
             charge_t += delta
             charge = 0.5 - 0.5 * cos(TAU * charge_t / CHARGE_PERIOD_S)
-    _update_rings(delta)
+    if fx:
+        fx.advance(delta)
+    _update_rings(delta * fx.speed if fx else delta)
     _last_hit_age += delta
     _update_arrow()
     _update_hud()
