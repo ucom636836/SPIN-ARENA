@@ -223,6 +223,8 @@ const HIT_RING_LIFE_S := 0.5
 const HIT_TEXT_S := 1.5
 const LOW_RPM_HINT := 300.0       # 5 x the judge's stop_rpm
 var _fall_tilt_deg: float = 30.0   # set in _build_world
+const Finish := preload("res://scripts/game/top_finish.gd")
+const TopView := preload("res://scripts/game/top_view.gd")
 var _gauges := {}                  # top -> {"rpm": ProgressBar, "tilt": ProgressBar, "text": Label}
 var result_detail: Label
 var result_panel: PanelContainer
@@ -559,7 +561,12 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
     panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
     if right:
         panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-    _gauges[top] = {"picker": picker, "title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
+    var view: TopView
+    if not autoplay and not _benchmark:
+        view = TopView.new()
+        ui.add_child(view)
+        view.hide()
+    _gauges[top] = {"view": view, "panel": panel, "picker": picker, "title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
 
 
 func _update_gauges() -> void:
@@ -571,6 +578,19 @@ func _update_gauges() -> void:
         var w: Workshop = workshops[top]
         if w.active:
             g.title.text += " · " + Workshop.CAPS[w.parts.x]
+        if fx:
+            var light := top.get_node("SpinLight") as Finish
+            var tint := Color(Workshop.COLORS[w.parts.x] if w.active else Finish.PALETTE[index])
+            light.pulse(top.current_rpm() if phase == Phase.BATTLE and not pending_launch else 0.0, tint)
+        var view: TopView = g.view
+        if view:
+            view.visible = picking and studio == null
+            if view.visible:
+                var area: Rect2 = g.panel.get_global_rect()
+                var h := clampf(area.position.y - 155, 76, 152)
+                view.size = Vector2(h * 360 / 284, h)
+                view.position = Vector2(area.get_center().x - view.size.x / 2, area.position.y - h - 3)
+                view.refresh(top, str(w.parts) if w.active else str(index))
         w.panel.visible = picking
         g.picker.visible = picking
         g.rpm.visible = not picking
@@ -702,29 +722,11 @@ func _paint_top(top: DiagnosticTop, color: Color) -> void:
         face.position.y = DiagnosticTop.BODY_Y + DiagnosticTop.HEIGHT * 0.5
         if i == 2:
             face.position.y = WEIGHT_CENTRES[i] + DiagnosticTop.WEIGHT_HEIGHT * 0.5
-        var ink := StandardMaterial3D.new()
-        ink.albedo_color = [Color.WHITE, Color("78ffdf"), Color("16213c"), Color("ffea79")][i]
-        if i == 1 or i == 3:
-            for radius in ([0.010, 0.019] if i == 1 else [0.016]):
-                var ring := TorusMesh.new()
-                ring.inner_radius = radius - 0.0013
-                ring.outer_radius = radius + 0.0013
-                var band := MeshInstance3D.new()
-                band.mesh = ring
-                band.material_override = ink
-                face.add_child(band)
-        # The endurance ring has four short radial ticks.
-        var count: int = [1, 1, 3, 4][i]
-        for j in count:
-            var mark := MeshInstance3D.new()
-            var bar := BoxMesh.new()
-            bar.size = Vector3([0.044, 0.009, 0.016, 0.006][i], 0.0008, 0.004)
-            mark.mesh = bar
-            mark.material_override = ink
-            mark.rotation.y = TAU * j / count
-            mark.position = mark.basis.x * [0.0, 0.014, 0.009, 0.006][i]
-            mark.position.y = 0.0004
-            face.add_child(mark)
+        Finish.crown(face, i, color)
+    if fx:
+        var light := Finish.new()
+        light.name = "SpinLight"
+        top.add_child(light)
 
 
 # The arena's visible surface: its profile (floor, fillet, wall) turned
