@@ -152,3 +152,34 @@ Linux x86_64，Godot 4.8 stable，godot-cpp godot-4.3-stable，GCC 編譯測試�
 - 完整套件 GodotPhysics3D 參考版用正常時鐘、原生版 fixed-fps 15，Jolt 兩版 fixed-fps 60。兩版摘要不同的案例為 GodotPhysics3D B1-A01、A02、B01、B02、C01、C02、C03（皆屬 B1）以及 Jolt B1-C01。這些案例使用引擎碰撞形狀，數值在基準容差內。使用解析接觸的案例摘要相同。
 - GodotPhysics3D，fixed-fps 60，每場獨立行程，種子 1–40 與 M2.1 全部 72 組發射，兩版共 112 對 battle 及 check 行逐字一致，全部 finite=true。M3.1 形狀複測 7000 次無差異。
 - 仍待確認 Windows 實機結果及上述基準差異。從根目錄執行 `python native/verify_m32.py godot`（可代入 Godot 4.4+ console 執行檔路徑），在暫存副本以 fixed-fps 60 比對兩個引擎、40 個種子及 72 組發射。任何摘要差異或超差都會列出並傳回非零狀態。
+
+## 9. M3.3 陀螺間接觸（2026-12-21）
+
+SpinNative 0.4 的 `native/src/top_contact.cpp` 移植 TopContact 的最近點搜尋與雙體接觸求解。尖端、軸桿、本體和配重依原順序配對。圓盤投影到第 60 次仍未收斂時，改由雙向圓周取樣及黃金分割搜尋。保留原本的預測接觸、回彈門檻、8 次衝量迭代、摩擦限制及各半的位置修正。競技場和雙體求解共用 `contact_motion.h` 的角速度運算。
+
+GDScript 負責讀寫兩顆陀螺的物理狀態。預設檢查 solve_pair，舊擴充會回退至參考版。使用 `native_contact=off` 關閉兩種原生接觸，或用 `native_contact=on` 要求兩者可用，回退時會報錯。未變更基準、物理參數或對戰規則。
+
+### 9.1 Godot 4.8 stable / Linux x86_64
+
+兩版都採 headless、fixed-fps 60。Jolt 使用專案 jolt_override.cfg，物理頻率乘 2。
+
+| 驗證 | 結果 |
+| --- | --- |
+| 最近點 | 固定種子 3301，16,000 組，0 差異，包含近乎平行、重合中心 |
+| GodotPhysics3D 對戰 | 種子 1–40 和 72 組發射共 112 場，battle 和 check 行逐字一致，全部 finite=true |
+| GodotPhysics3D 套件 | 兩版均 97/103 通過，test_summary.csv 位元相同。B2-03 和 B3-01 仍有第 8.2 節的 4/1122 項超差，未增加 |
+| Jolt 套件 | 兩版均 103/103 通過，0/1122 項超差 |
+| 回退 | 使用 M3.2 擴充預設執行種子 1，結果與參考版一致 |
+
+Jolt 的 B1-C01 使用引擎碰撞形狀，未呼叫雙體求解器。倒地時間從 0.213958 到 0.209792 秒，穩定時間從 0.212917 到 0.208750 秒。差異在容差內，原因未確定。其餘 102 案摘要一致。
+
+### 9.2 重跑與限制
+
+使用 Windows x64 Godot 4.4 以上的 console 執行檔，先匯入 m03b。以下指令從儲存庫根目錄執行。
+
+```sh
+godot --headless --path m03b --script res://scripts/tests/top_compare.gd
+python native/verify_m32.py godot
+```
+
+沿用 M3.2 的嚴格比對腳本，會列出所有基準超差或摘要差異並傳回非零。Linux 使用 GCC 測試用動態庫。Windows x64 DLL 以 LLVM-MinGW 20261215 UCRT 和 godot-cpp godot-4.3-stable 交叉編譯，停用浮點收縮及 fast-math。已檢查 PE 匯出 spin_native_init 和相依項，尚未在 Windows 實機載入測試。SHA-256 為 `258d23b75657a3936d03d89dcfeb472440370540f32a6ea1e973e7468f36f3f3`。
