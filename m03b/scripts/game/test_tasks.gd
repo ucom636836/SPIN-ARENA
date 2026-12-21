@@ -25,13 +25,13 @@ func run() -> void:
     p.claim(0)
     p.claim(3)
     assert(p.coins == 100)
-    p.reward(false)
+    p.reward(false, Vector2i(1, 4))
     p.blocked = true
     p.claim(0)
     assert(p.coins == 105 and p.ready_to_claim(0) and not p.ready_to_claim(1))
     p.blocked = false
-    p.reward(true)
-    p.reward(false)
+    p.reward(true, Vector2i(4, 2))
+    p.reward(false, Vector2i(1, 4))
     var before := p.coins
     for i in 3:
         p.claim(i)

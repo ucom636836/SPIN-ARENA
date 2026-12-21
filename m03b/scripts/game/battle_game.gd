@@ -1201,7 +1201,7 @@ func _end_battle() -> void:
         d.append("按 R 開始下一場")
     if career and circuit.complete() and not credited:
         credited = true
-        d.append(menu.profile.reward(judge.winner == 1))
+        d.append(menu.profile.reward(judge.winner == 1, circuit.score))
     result_detail.text = "\n".join(d)
     result_panel.visible = true
     _place_result_panel.call_deferred()   # after the labels resize

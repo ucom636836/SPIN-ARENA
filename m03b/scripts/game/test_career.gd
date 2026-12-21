@@ -29,6 +29,8 @@ func run() -> void:
     loaded.prefix = profile.prefix
     loaded.restore()
     assert(loaded.wins == 7 and loaded.games == 8 and loaded.rival() == 1)
+    assert(loaded.history.size() == 8 and loaded.history[0][1] == 6)
+    assert(loaded.history[0][2] > 3 and loaded.history[7][3] > 3)
     assert(loaded.level() == 4 and loaded.xp == 390 and loaded.coins == 220)
     var file := FileAccess.open(loaded.path(loaded.last_slot), FileAccess.WRITE)
     file.store_string("{")

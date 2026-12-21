@@ -110,7 +110,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    5.6", 16, "ffbd80")
+    _label(banner, "競技場    /    5.8", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -150,8 +150,11 @@ func _ready() -> void:
     row = _row(settings)
     shop_button = _button(row, "商店與圖鑑", _open_shop)
     _button(row, "任務與成就", _open_tasks)
+    stats_button = _button(row, "生涯戰績", _records.bind(0))
     help = _button(row, "操作教學", _guide.bind(true))
     _button(row, "離開遊戲", get_tree().quit)
+    box.add_child(records)
+    records.hide()
     box.add_child(shop)
     shop.hide()
     balance = _label(shop, "", 19, "ffcf79")
@@ -249,7 +252,9 @@ func _resume() -> void:
 func _input(event: InputEvent) -> void:
     if visible and event.is_action_pressed("ui_cancel"):
         get_viewport().set_input_as_handled()
-        if shop.visible:
+        if records.visible:
+            _close_records()
+        elif shop.visible:
             _shop(false)
         elif guide.visible:
             _guide(false)
@@ -353,3 +358,48 @@ func _process(delta: float) -> void:
         if previous != profile.day:
             _catalog(3)
             tabs[3].grab_focus()
+
+var records := VBoxContainer.new()
+var stats_button: Button
+const PAGE_SIZE := 5
+
+func _close_records() -> void:
+    records.hide()
+    settings.show()
+    stats_button.grab_focus()
+
+func _records(page: int) -> void:
+    settings.hide()
+    records.show()
+    for child in records.get_children():
+        records.remove_child(child)
+        child.queue_free()
+    _label(records, "生涯累計    %d 場    %d 勝    %d 敗    勝率 %s" % [
+        profile.games, profile.wins, profile.games - profile.wins,
+        profile.rate(profile.wins, profile.games)], 20, "ffcf79")
+    _label(records, "近期勝率（最多 20 場）    " + profile.recent(), 17, "75ece4")
+    var venues := _row(records)
+    for i in 3:
+        var cell := _label(venues, profile.Venue.NAMES[i] + "  " + profile.recent(i), 15, "b6cde8")
+        cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    var size := profile.history.size()
+    var pages := maxi(1, ceili(float(size) / PAGE_SIZE))
+    _label(records, "對戰紀錄    日期  ·  對手  ·  場地  ·  比分（玩家在前）", 16, "ffcf79")
+    if size == 0:
+        _label(records, "完成一場生涯賽即可查看明細。舊版戰績保留於累計。", 16, "b6cde8")
+    for i in range(page * PAGE_SIZE, mini(size, (page + 1) * PAGE_SIZE)):
+        var entry: Array = profile.history[i]
+        var won: bool = entry[2] > entry[3]
+        var date := str(entry[0])
+        _label(records, "#%d    %s/%s/%s    %s    %s    %d 比 %d    %s" % [
+            profile.games - i, date.left(4), date.substr(4, 2), date.right(2),
+            profile.Cup.NAMES[entry[1] % 7 + 1], profile.Venue.NAMES[entry[1] % 3],
+            entry[2], entry[3], "勝" if won else "敗"], 17, "75ece4" if won else "ffab99")
+    var nav := _row(records)
+    var prev := _button(nav, "上一頁", _records.bind(page - 1))
+    prev.disabled = page == 0
+    _label(nav, "%d / %d" % [page + 1, pages], 16, "b6cde8")
+    var next := _button(nav, "下一頁", _records.bind(page + 1))
+    next.disabled = page + 1 >= pages
+    var back := _button(nav, "返回選單", _close_records)
+    back.grab_focus()
