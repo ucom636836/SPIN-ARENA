@@ -10,10 +10,13 @@ var tracking := true
 var flash := 0.0
 var clock := 0.0
 var home: Transform3D
+var base := Vector3.ZERO       # lens position before the shake
+var base_fov := 50.0
 
 func setup(camera: Camera3D) -> void:
     lens = camera
     home = camera.transform
+    base = home.origin
     for i in 2:
         var lamp := OmniLight3D.new()
         lamp.omni_range = 0.24
@@ -25,6 +28,8 @@ func setup(camera: Camera3D) -> void:
 func reset(index: int) -> void:
     lens.transform = home
     lens.fov = 50
+    base = home.origin
+    base_fov = 50.0
     clock = 0
     flash = 0
     for i in 2:
@@ -32,7 +37,8 @@ func reset(index: int) -> void:
         lamps[i].position = Vector3(0.13 if i == 0 else -0.13, 0.095, 0)
         lamps[i].light_energy = 0.36
 
-func update_view(delta: float, a: Vector3, b: Vector3, fighting: bool) -> void:
+# shake: lens offset; kick: degrees taken off the field of view (M6.4).
+func update_view(delta: float, a: Vector3, b: Vector3, fighting: bool, shake := Vector3.ZERO, kick := 0.0) -> void:
     clock += delta * 0.72
     flash = move_toward(flash, 0.0, delta * 4.5)
     for i in 2:
@@ -46,5 +52,7 @@ func update_view(delta: float, a: Vector3, b: Vector3, fighting: bool) -> void:
         focus = Vector3(midpoint.x, 0, midpoint.z).limit_length(0.032)
         zoom = 6.0 * clampf(1.0 - a.distance_to(b) / 0.18, 0, 1)
     var blend := 1.0 - exp(-delta * 8.0)
-    lens.position = lens.position.lerp(home.origin + focus, blend)
-    lens.fov = lerpf(lens.fov, 50.0 - zoom, blend)
+    base = base.lerp(home.origin + focus, blend)
+    base_fov = lerpf(base_fov, 50.0 - zoom, blend)
+    lens.position = base + shake
+    lens.fov = base_fov - kick

@@ -85,6 +85,8 @@ const Showcase := preload("res://scripts/game/showcase.gd")
 var showcase: Array[Node] = []
 const Jukebox := preload("res://scripts/game/jukebox.gd")
 var jukebox: Node
+const Director := preload("res://scripts/game/director.gd")
+var director: Node             # M6.4 camera shake and slow motion; null without fx
 var field := 0
 var venue: Venue
 const Tournament := preload("res://scripts/game/tournament.gd")
@@ -293,6 +295,8 @@ func _ready() -> void:
         if not args.has("no_fx"):
             fx = BattleFX.new()
             add_child(fx)
+            director = Director.new()
+            add_child(director)
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -344,6 +348,8 @@ func _open_menu(continuing := true) -> void:
         charge = 0.0
         audio.loop.stop()
     paused_frame = Engine.get_physics_frames()
+    if director:
+        director.stop()
     battle_ui.hide()
     get_tree().paused = true
     menu.open(league, difficulty, continuing, local_duel, field, cup != null, career)
@@ -887,6 +893,8 @@ func _new_battle(restart := false) -> void:
         overlay.free()
     skill_screen.clear()
     _clear_showcase()
+    if director:
+        director.stop()
     skills = Skills.new()
     for tween in departures:
         tween.kill()
@@ -1178,6 +1186,8 @@ func _physics_process(delta: float) -> void:
     if fx and _in_hit and not previous_contact:
         venue.flash = 1.0
         fx.impact(_hit_ring.node.position, _last_hit_dv, t)
+        if director:
+            director.impact(_last_hit_dv)
     if audio and _in_hit and not previous_contact:
         audio.hit(t, _last_hit_dv)
     if league and _in_hit and not previous_contact:
@@ -1213,7 +1223,10 @@ func _physics_process(delta: float) -> void:
         _end_battle()
         return
     if not autoplay and not _benchmark:
+        var cast := skills.used.count(true)
         skills.tick(self, t, delta, _in_hit and not previous_contact)
+        if director and skills.used.count(true) > cast:
+            director.skill()
     if league:
         for i in 2:
             var previous: int = circuit.triggers[i]
@@ -1281,6 +1294,8 @@ func _end_battle() -> void:
     if _benchmark:
         _report_benchmark(Time.get_ticks_usec() - _start_us)
     phase = Phase.RESULT
+    if director:
+        director.stop()
     for overlay in skill_screen:
         overlay.hide()
     for effect in skill_art:
@@ -1428,7 +1443,8 @@ func _process(delta: float) -> void:
             charge = 0.5 - 0.5 * cos(TAU * charge_t / CHARGE_PERIOD_S)
     if fx:
         fx.advance(delta)
-        venue.update_view(delta, player.global_position, cpu.global_position, phase == Phase.BATTLE)
+        venue.update_view(delta, player.global_position, cpu.global_position, phase == Phase.BATTLE,
+            director.offset if director else Vector3.ZERO, director.kick if director else 0.0)
     _update_rings(delta * fx.speed if fx else delta)
     _last_hit_age += delta
     _update_arrow()
@@ -1524,6 +1540,8 @@ func _unhandled_input(event: InputEvent) -> void:
         if not venue.tracking:
             camera.transform = venue.home
             camera.fov = 50
+            venue.base = venue.home.origin
+            venue.base_fov = 50.0
         return
     if event.pressed and key == KEY_M and audio:
         audio.toggle()
