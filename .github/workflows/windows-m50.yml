@@ -1,4 +1,4 @@
-name: SPIN ARENA M5.0 Windows
+name: SPIN ARENA M5.1 Windows
 on:
   workflow_dispatch:
   push:
@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Export Windows x64 and run packaged smoke tests
@@ -20,9 +20,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PYTHONUTF8: "1"
         run: python m03b/scripts/game/package_windows.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: SPIN-ARENA-M5.0-Win64
-          path: SPIN-ARENA-M5.0-Win64/
+          name: SPIN-ARENA-M5.1-Win64
+          path: SPIN-ARENA-M5.1-Win64/
           if-no-files-found: error
           retention-days: 30
