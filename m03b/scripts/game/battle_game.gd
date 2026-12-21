@@ -435,6 +435,12 @@ func _build_world() -> void:
     light.shadow_normal_bias = 1.0
     add_child(light)
 
+    # Cool edge light separates the polished rims from the dark floor.
+    var rim := DirectionalLight3D.new()
+    rim.rotation_degrees = Vector3(-26, 145, 0)
+    rim.light_color = Color("a5dfff")
+    rim.light_energy = 0.62
+    add_child(rim)
     camera = Camera3D.new()
     camera.near = 0.005
     camera.fov = 50.0
@@ -770,8 +776,7 @@ func _paint_top(top: DiagnosticTop, color: Color) -> void:
                 and is_equal_approx(child.mesh.top_radius, DiagnosticTop.RADIUS):
             var mat := StandardMaterial3D.new()
             mat.albedo_color = color
-            mat.metallic = 0.4
-            mat.roughness = 0.35
+            Finish.polish(mat, 0.40, 0.30)
             child.material_override = mat
     # Decorative meshes only. Each pattern sits on its own upper surface.
     var patterns := Node3D.new()
@@ -828,13 +833,9 @@ func _build_arena_mesh() -> void:
             var b := Vector3(p0.x * cos(t1), p0.y, p0.x * sin(t1))
             var c := Vector3(p1.x * cos(t1), p1.y, p1.x * sin(t1))
             var d := Vector3(p1.x * cos(t0), p1.y, p1.x * sin(t0))
-            if not league or k > 0:
-                st.add_vertex(a)
-                st.add_vertex(c)
-                st.add_vertex(b)
-            st.add_vertex(a)
-            st.add_vertex(d)
-            st.add_vertex(c)
+            for vertex in ([a, c, b, a, d, c] if not league or k > 0 else [a, d, c]):
+                st.set_uv(Vector2(vertex.x, vertex.z) / 0.30 + Vector2(0.5, 0.5))
+                st.add_vertex(vertex)
     st.generate_normals()
     var mesh_node := MeshInstance3D.new()
     mesh_node.name = "ArenaMesh"
@@ -843,6 +844,7 @@ func _build_arena_mesh() -> void:
     mat.albedo_color = Color(Venue.FLOOR[field])
     mat.roughness = 0.6
     mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+    preload("res://scripts/game/arena_art.gd").apply(mat, field)
     mesh_node.material_override = mat
     add_child(mesh_node)
     if league:

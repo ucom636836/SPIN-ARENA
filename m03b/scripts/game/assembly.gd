@@ -8,8 +8,7 @@ var motion: Tween
 func _metal(color: Color, roughness := 0.28) -> StandardMaterial3D:
     var mat := StandardMaterial3D.new()
     mat.albedo_color = color
-    mat.metallic = 0.63
-    mat.roughness = roughness
+    preload("res://scripts/game/top_finish.gd").polish(mat, 0.63, roughness)
     mat.emission_enabled = true
     mat.emission = color * 0.13
     return mat
@@ -60,7 +59,8 @@ func build(parts: Vector3i, height: float, spokes: int, blades: int,
     var steel := _metal(Color("c4d6ea"))
     var dark := _metal(Color("354968"), 0.4)
     var gold := _metal(Color("ffb64c"))
-    var paint := _metal(enamel)
+    var paint := _metal(enamel, 0.21)
+    paint.metallic = 0.32
     var cap := pieces[0]
     _disc(cap, 0.022, 0.024, 0.003, -0.002, dark)
     _disc(cap, 0.020, 0.022, 0.004, 0.001, _metal(team))
@@ -69,6 +69,7 @@ func build(parts: Vector3i, height: float, spokes: int, blades: int,
     _teeth(cap, spokes, 0.014, 0.0034, twist, Vector3(0.014, 0.0013, 0.0045), paint)
     _disc(cap, 0.008, 0.009, 0.0015, 0.0032, dark, 8)
     _disc(cap, 0.005, 0.006, 0.001, 0.0042, paint, spokes + 3)
+    _disc(cap, 0.0022, 0.0027, 0.0008, 0.0049, gold, 6)
     var lock := pieces[1]
     _disc(lock, 0.016, 0.017, 0.0025, 0.0, gold)
     _teeth(lock, blades, 0.017, 0, 0.16, Vector3(0.005, 0.003, 0.005), dark)

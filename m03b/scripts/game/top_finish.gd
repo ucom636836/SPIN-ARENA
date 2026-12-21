@@ -5,11 +5,20 @@ const DARK := ["413667", "105664", "782633", "383b94"]
 const LOBES := [4, 8, 3, 6]
 const TWIST := [0.26, 0.03, 0.62, -0.36]
 
+static func polish(mat: StandardMaterial3D, metalness: float, grain: float) -> void:
+    mat.metallic = metalness
+    mat.roughness = grain
+    mat.rim_enabled = true
+    mat.rim = 0.26
+    mat.rim_tint = 0.42
+    mat.clearcoat_enabled = true
+    mat.clearcoat = 0.32
+    mat.clearcoat_roughness = 0.22
+
 static func metal(tint: Color, glow := 0.12) -> StandardMaterial3D:
     var mat := StandardMaterial3D.new()
     mat.albedo_color = tint
-    mat.metallic = 0.52
-    mat.roughness = 0.26
+    polish(mat, 0.66 if glow < 0.2 else 0.33, 0.24)
     mat.emission_enabled = true
     mat.emission = tint
     mat.emission_energy_multiplier = glow
@@ -61,6 +70,7 @@ static func crown(face: Node3D, index: int, team: Color) -> void:
     disc(face, 0.0078, 0.0025, 12, metal(team, 0.55))
     disc(face, 0.005, 0.0033, count, accent)
     disc(face, 0.0026, 0.004, count, dark)
+    disc(face, 0.00155, 0.0046, 6, steel)
 
 var ink := StandardMaterial3D.new()
 
