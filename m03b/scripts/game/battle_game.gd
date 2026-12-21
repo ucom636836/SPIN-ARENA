@@ -180,6 +180,11 @@ var floor_shape: CollisionShape3D
 var wall_body: StaticBody3D
 var wall_shape: CollisionShape3D
 var edge_body: StaticBody3D
+const Replay := preload("res://scripts/game/replay.gd")
+var tape: Array[Transform3D] = []
+var peak_dv := -1.0
+var peak_time := -1.0
+
 var camera: Camera3D
 var aim_arrow: MeshInstance3D
 var hud: Label
@@ -858,6 +863,9 @@ func _random_launch() -> PackedFloat64Array:
 
 
 func _new_battle(restart := false) -> void:
+    tape.clear()
+    peak_dv = -1.0
+    peak_time = -1.0
     for effect in skill_art:
         if is_instance_valid(effect):
             effect.free()
@@ -1032,6 +1040,9 @@ func _physics_process(delta: float) -> void:
         PhysicsStateReset.launch_second(test, cpu)
         pending_launch = false
         launch_frame = Engine.get_physics_frames()
+        if not autoplay and not _benchmark:
+            tape.append(player.global_transform)
+            tape.append(cpu.global_transform)
         if _benchmark:
             _intervals.clear()
             _last_us = 0
@@ -1048,6 +1059,12 @@ func _physics_process(delta: float) -> void:
     _was_touching = touching
     var previous_contact := _in_hit
     _track_hits()
+    if not autoplay and not _benchmark:
+        if _in_hit and _last_hit_dv > peak_dv:
+            peak_dv = _last_hit_dv
+            peak_time = tape.size() / (2.0 * test.physics_hz)
+        tape.append(player.global_transform)
+        tape.append(cpu.global_transform)
     if fx and _in_hit and not previous_contact:
         venue.flash = 1.0
         fx.impact(_hit_ring.node.position, _last_hit_dv, t)
@@ -1202,6 +1219,8 @@ func _end_battle() -> void:
     if career and circuit.complete() and not credited:
         credited = true
         d.append(menu.profile.reward(judge.winner == 1, circuit.score))
+    if tape.size() >= 4:
+        d.append("P 重播本局（重播中按 C 切換鏡頭）" + ("   H 最強碰撞" if peak_time >= 0 else ""))
     result_detail.text = "\n".join(d)
     result_panel.visible = true
     _place_result_panel.call_deferred()   # after the labels resize
@@ -1338,6 +1357,15 @@ func _unhandled_input(event: InputEvent) -> void:
     if studio != null:
         if event.pressed and key == KEY_ESCAPE:
             studio._finish(false)
+        return
+    if event.pressed and phase == Phase.RESULT and key in [KEY_P, KEY_H] and tape.size() >= 4 and not (cup and cup.visible):
+        if key == KEY_H and peak_time < 0:
+            return
+        var playback := Replay.new()
+        playback.frames = tape
+        playback.peak = peak_time
+        playback.hz = test.physics_hz
+        playback.begin(self, key == KEY_H)
         return
     if event.pressed and key == KEY_ESCAPE:
         if menu:
