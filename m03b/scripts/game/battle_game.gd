@@ -67,12 +67,35 @@ const CPU_RPM_MAX := 2200.0
 
 # Both weighted variants use the existing 50 g parts model. The weight disc
 # clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
+const Workshop := preload("res://scripts/game/workshop.gd")
+var workshops := {}
 const TOP_IDS := ["standard", "low", "high", "stamina"]
 const TOP_NAMES := ["平衡型", "防禦型", "攻擊型", "耐久型"]
 const TRAITS := ["標準盤", "低配重", "高配重", "低風阻"]
 const WEIGHT_CENTRES := [0.0, 0.010, 0.026]
 var player_type := 0
 var cpu_type := 0
+
+
+func _choose_part(item: int, slot: int, top: DiagnosticTop) -> void:
+    var w: Workshop = workshops[top]
+    if phase != Phase.AIM or charging or autoplay:
+        w.selectors[slot].select(w.parts[slot])
+        return
+    var selection := w.parts
+    selection[slot] = item
+    _assemble(top, selection)
+    _update_gauges()
+
+
+func _assemble(top: DiagnosticTop, selection: Vector3i) -> void:
+    var role: int = Workshop.ROLES[selection.x]
+    if top == player:
+        player_type = role
+    else:
+        cpu_type = role
+    top.air_drag_coefficient = test.air_drag_coefficient
+    workshops[top].apply(top, selection)
 
 
 func _select_type(top: DiagnosticTop, index: int) -> void:
@@ -87,7 +110,10 @@ func _select_type(top: DiagnosticTop, index: int) -> void:
 
 
 func _apply_type(top: DiagnosticTop, index: int) -> void:
+    workshops[top].preset(index)
+    top.arena_floor_friction = PhysicsStateReset.effective_friction(test)
     var patterns := top.get_node("Patterns")
+    patterns.show()
     for i in TOP_IDS.size():
         patterns.get_child(i).visible = i == index
     top.air_drag_coefficient = test.air_drag_coefficient * (0.75 if index == 3 else 1.0)
@@ -207,6 +233,19 @@ func _ready() -> void:
             clampf(float(range_parts[3]), RPM_MIN, RPM_MAX)])
     base_case = load(BASE_CASE)
     _build_world()
+    for key in ["player_parts", "cpu_parts"]:
+        if args.has(key):
+            var parts := Workshop.parse(args[key])
+            if parts.x < 0:
+                push_error("Use player_parts or cpu_parts with cap,lock,tip (1-8,1-6,1-8)")
+                set_process(false)
+                set_physics_process(false)
+                set_process_unhandled_input(false)
+                get_tree().quit(2)
+                return
+            var w: Workshop = workshops[player if key == "player_parts" else cpu]
+            w.parts = parts
+            w.active = true
     _new_battle()
 
 
@@ -383,6 +422,9 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
                 button.add_theme_color_override("font_" + state + "_color", Color("091328"))
             button.add_theme_stylebox_override(state, style)
         picker.add_child(button)
+    var workshop := Workshop.new(top, box, _choose_part.bind(top))
+    workshops[top] = workshop
+    workshop.preset(0)
     var bars := {}
     for key in ["rpm", "tilt"]:
         var bar := ProgressBar.new()
@@ -413,14 +455,18 @@ func _update_gauges() -> void:
         var index := player_type if top == player else cpu_type
         g.title.text = ("你 · " if top == player else "CPU · ") + TOP_NAMES[index]
         var picking := phase == Phase.AIM and not autoplay and not charging
+        var w: Workshop = workshops[top]
+        if w.active:
+            g.title.text += " · " + Workshop.CAPS[w.parts.x]
+        w.panel.visible = picking
         g.picker.visible = picking
         g.rpm.visible = not picking
         g.tilt.visible = not picking
         if picking:
             g.text.text = "%s · %.2f mm · [%s] 切換" % [
-                TRAITS[index], top.center_of_mass.y * 1000.0, "Q" if top == player else "E"]
+                "自訂" if w.active else TRAITS[index], top.center_of_mass.y * 1000.0, "Q" if top == player else "E"]
             for i in TOP_IDS.size():
-                g.picker.get_child(i).set_pressed_no_signal(index == i)
+                g.picker.get_child(i).set_pressed_no_signal(not w.active and index == i)
             continue
         var rpm: float = top.current_rpm()
         var tilt: float = top.current_tilt_deg()
@@ -662,10 +708,14 @@ func _new_battle() -> void:
 
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
-    if player_type != 0:
-        _apply_type(player, player_type)
-    if cpu_type != 0:
-        _apply_type(cpu, cpu_type)
+    for top in [player, cpu]:
+        var w: Workshop = workshops[top]
+        if w.active:
+            _assemble(top, w.parts)
+        else:
+            var index := player_type if top == player else cpu_type
+            if index != 0:
+                _apply_type(top, index)
     edge_body.visible = false
     wall_body.visible = false
     player.hold(_start_xform(Vector2(START_RADIUS, 0.0), LAUNCH_TILT_DEG))
@@ -706,7 +756,15 @@ func _launch() -> void:
     test.top2_launch_tilt_deg = -LAUNCH_TILT_DEG
     test.top2_launch_rpm = cpu_rpm
     test.top2_launch_linear_velocity = cpu_dir * cpu_speed
-    if player_type != 0 or cpu_type != 0:
+    for top in [player, cpu]:
+        var w: Workshop = workshops[top]
+        if w.active:
+            var ids := w.parts + Vector3i.ONE
+            print("%s_parts=%d,%d,%d" % ["player" if top == player else "cpu", ids.x, ids.y, ids.z])
+        elif workshops[player].active or workshops[cpu].active:
+            print("%s_top=%s" % ["player" if top == player else "cpu",
+                TOP_IDS[player_type if top == player else cpu_type]])
+    if not workshops[player].active and not workshops[cpu].active and (player_type != 0 or cpu_type != 0):
         print("tops player=%s cpu=%s com_mm=%.2f,%.2f" % [
             TOP_IDS[player_type], TOP_IDS[cpu_type],
             player.center_of_mass.y * 1000.0, cpu.center_of_mass.y * 1000.0])
