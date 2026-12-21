@@ -22,6 +22,7 @@ const CUES := {
     "spin": [0.2, 95, 95, 0.0],
 }
 var clips := {}
+var skill_voices: Array[AudioStreamPlayer] = []
 var voices: Array[AudioStreamPlayer] = []
 var loop: AudioStreamPlayer
 var muted := false
@@ -36,6 +37,19 @@ func _ready() -> void:
         add_child(voice)
         voices.append(voice)
     loop = voices.pop_back()
+    for side in 2:
+        var channel := AudioStreamPlayer.new()
+        add_child(channel)
+        skill_voices.append(channel)
+
+func special(side: int, key: String) -> void:
+    if muted:
+        return
+    var channel := skill_voices[side]
+    channel.stream = clips[key]
+    channel.volume_db = -12.0
+    channel.pitch_scale = 1.0 if side == 0 else 0.96
+    channel.play()
 
 func _synthesize(key: String) -> AudioStreamWAV:
     var spec: Array = CUES[key]
@@ -46,6 +60,7 @@ func _synthesize(key: String) -> AudioStreamWAV:
     rng.seed = 46
     var pcm := PackedByteArray()
     pcm.resize(count * 2)
+    var skill := key in ["orbit", "guard", "strike", "recharge"]
     var phase := 0.0
     for i in count:
         var u := float(i) / count
@@ -60,6 +75,21 @@ func _synthesize(key: String) -> AudioStreamWAV:
         var hz := lerpf(spec[1], spec[2], progress)
         var tone := 0.7 * sin(phase) + 0.3 * sin(phase * (2.0 if repeating else 2.71))
         var sample := lerpf(tone, rng.randf_range(-1, 1), spec[3])
+        if skill:
+            var time := i / float(RATE)
+            envelope = minf(1, i / 80.0) * (1.0 - smoothstep(0.42, 1.0, u))
+            match key:
+                "orbit":
+                    sample = 0.52 * sample + 0.28 * sin(phase * 1.5) + 0.16 * sin(phase * 2)
+                "guard":
+                    var bell := sin(TAU * 1175 * time) * exp(-time * 10)
+                    sample = 0.36 * sample + 0.40 * sin(phase * 0.5) + 0.22 * bell
+                "strike":
+                    var thump := sin(TAU * 85 * time) * exp(-12 * absf(time - 0.065))
+                    sample = 0.56 * sample + 0.40 * thump
+                "recharge":
+                    var pulse := 0.5 + 0.5 * sin(TAU * u * 4)
+                    sample = sample * (0.38 + 0.3 * pulse) + 0.26 * sin(phase * 0.5)
         pcm.encode_s16(i * 2, roundi(sample * envelope * 30000))
         phase += TAU * hz / RATE
     var wav := AudioStreamWAV.new()
@@ -73,6 +103,8 @@ func _synthesize(key: String) -> AudioStreamWAV:
 
 func clear() -> void:
     loop.stop()
+    for voice in skill_voices:
+        voice.stop()
     for voice in voices:
         voice.stop()
     last_hit = -1.0

@@ -78,6 +78,7 @@ var menu: ArenaMenu
 const Venue := preload("res://scripts/game/venue.gd")
 const Skills := preload("res://scripts/game/skills.gd")
 var skills := Skills.new()
+var skill_screen: Array[Control] = []
 var skill_art: Array[Node3D] = []
 var field := 0
 var venue: Venue
@@ -872,6 +873,9 @@ func _new_battle(restart := false) -> void:
         if is_instance_valid(effect):
             effect.free()
     skill_art.clear()
+    for overlay in skill_screen:
+        overlay.free()
+    skill_screen.clear()
     skills = Skills.new()
     for tween in departures:
         tween.kill()
@@ -1173,6 +1177,11 @@ func _end_battle() -> void:
     if _benchmark:
         _report_benchmark(Time.get_ticks_usec() - _start_us)
     phase = Phase.RESULT
+    for overlay in skill_screen:
+        overlay.hide()
+    for effect in skill_art:
+        if is_instance_valid(effect):
+            effect.hide()
     # Slow only the visual departure and debris after the deciding tick.
     if fx and (not departures.is_empty() or not debris.is_empty()):
         fx.speed = BattleFX.FINISH_SPEED

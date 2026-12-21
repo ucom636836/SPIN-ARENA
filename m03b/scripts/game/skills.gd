@@ -57,8 +57,14 @@ func tick(game, t: float, dt: float, contact: bool) -> void:
                 top.apply_torque_impulse(axis * top.inertia.y * signf(spin) * gain * TAU / 60.0)
         top.apply_central_impulse((target - v) * top.mass)
         if game.audio:
-            game.audio.cue(CUES[role], -11)
+            game.audio.special(i, CUES[role])
         if game.fx:
+            var overlay := preload("res://scripts/game/skill_screen.gd").new()
+            game.battle_ui.add_child(overlay)
+            game.battle_ui.move_child(overlay, 0)
+            var caster: String = game.first_name if i == 0 else game.second_name
+            overlay.setup(i, role, Color(COLORS[role]), caster + "  ·  " + NAMES[role])
+            game.skill_screen.append(overlay)
             var effect := SkillArt.new()
             game.add_child(effect)
             effect.begin(top, role, direction, Color(COLORS[role]))
@@ -106,15 +112,36 @@ class SkillArt extends Node3D:
 
     func _process(delta: float) -> void:
         age += delta
-        var u := minf(age / 0.65, 1.0)
+        var u := minf(age / 0.82, 1.0)
         global_position = target.global_position + Vector3.UP * 0.021
-        ink.albedo_color.a = 0.88 * (1.0 - u)
+        var bloom := 1.0 - pow(1.0 - minf(u * 3.0, 1.0), 3)
+        ink.albedo_color.a = 0.84 * (1.0 - smoothstep(0.32, 1.0, u))
         match kind:
-            0: rotate_y(delta * 9)
-            1: scale.y = 0.2 + sin(PI * u)
-            2: scale.x = 0.45 + u * 2
+            0:
+                rotate_y(delta * (15.0 - 9.0 * u))
+                scale = Vector3.ONE * (0.5 + bloom * 0.78 + 0.15 * sin(u * TAU))
+                for j in 3:
+                    get_child(j).rotation.x = 0.6 + 0.42 * sin(TAU * u + j * TAU / 3)
+            1:
+                for j in 8:
+                    var panel := get_child(j) as Node3D
+                    var rise := smoothstep(0, 0.28, u - 0.025 * j)
+                    panel.scale.y = 0.05 + rise * (1.2 - 0.65 * u)
+                    panel.position = panel.basis.x * (0.046 - 0.013 * rise)
+                    panel.position.y = -0.012 * (1.0 - rise)
+            2:
+                for j in 5:
+                    var trail := get_child(j) as Node3D
+                    var length := (0.12 + bloom * 1.6) * (1.0 - 0.6 * u)
+                    trail.scale.x = length
+                    trail.position.x = -0.017 - (0.026 - 0.005 * absf(j-2)) * length
+                    trail.position.z = (j - 2) * (0.011 - 0.007 * u)
             3:
-                for j in get_child_count():
-                    get_child(j).position.y = -0.016 + u * 0.048 + j * 0.007
+                for j in 4:
+                    var ring := get_child(j) as Node3D
+                    var phase := fmod(u * 1.5 + j * 0.25, 1.0)
+                    ring.position.y = -0.016 + phase * 0.052
+                    ring.scale = Vector3.ONE * (1.2 - phase * 0.75)
+                    ring.rotation.x = 0.18 * sin(phase * TAU)
         if u >= 1:
             queue_free()
