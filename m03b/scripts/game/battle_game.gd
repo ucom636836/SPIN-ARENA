@@ -11,7 +11,7 @@ extends Node3D
 #   Up / Down (W / S)      spin (RPM)
 #   Q / E                  cycle player / CPU top before charging
 #   hold Space             charge the launch speed, release to launch
-# Any phase: R new battle (next CPU seed), Esc quit.
+# Any phase: R new battle (next CPU seed), Esc opens the match menu.
 #
 # Command line (after "--"):
 #   player_top=standard|low|high|stamina    cpu_top=standard|low|high|stamina
@@ -73,6 +73,10 @@ var burst := preload("res://scripts/game/burst.gd").new()
 var debris: Array[Node3D] = []
 const Studio := preload("res://scripts/game/studio.gd")
 var studio: Studio
+const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
+var menu: ArenaMenu
+var difficulty := 1
+var paused_frame := 0
 var battle_ui: CanvasLayer
 var studio_layer: CanvasLayer
 const TOP_IDS := ["standard", "low", "high", "stamina"]
@@ -269,6 +273,43 @@ func _ready() -> void:
             w.parts = parts
             w.active = true
     _new_battle()
+    if not autoplay and not _benchmark:
+        menu = ArenaMenu.new()
+        add_child(menu)
+        menu.started.connect(_start_match)
+        menu.resumed.connect(_resume_match)
+        if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):
+            _open_menu(false)
+
+
+func _open_menu(continuing := true) -> void:
+    if menu == null or menu.visible:
+        return
+    charging = false
+    if phase == Phase.AIM:
+        charge = 0.0
+        audio.loop.stop()
+    paused_frame = Engine.get_physics_frames()
+    battle_ui.hide()
+    get_tree().paused = true
+    menu.open(league, difficulty, continuing)
+
+
+func _resume_match() -> void:
+    if phase == Phase.BATTLE and not pending_launch:
+        launch_frame += Engine.get_physics_frames() - paused_frame
+    menu.hide()
+    get_tree().paused = false
+    battle_ui.show()
+
+
+func _start_match(use_league: bool, level: int) -> void:
+    if menu.resume.visible:
+        seed_value += 1
+    league = use_league
+    difficulty = level
+    _resume_match()
+    _new_battle(true)
 
 
 func _parse_args() -> Dictionary:
@@ -746,6 +787,14 @@ func _new_battle(restart := false) -> void:
     cpu_aim_deg = cpu_pick[0]
     cpu_speed = cpu_pick[1]
     cpu_rpm = cpu_pick[2]
+    # Keep the same random draws and all physical parameters for each level.
+    if difficulty == 0:
+        cpu_aim_deg *= 1.5
+        cpu_speed *= 0.8
+        cpu_rpm = maxf(RPM_MIN, cpu_rpm - 500.0)
+    elif difficulty == 2:
+        cpu_aim_deg *= 0.45
+        cpu_rpm = minf(RPM_MAX, cpu_rpm + 600.0)
     if autoplay:
         var pick: PackedFloat64Array = _random_launch()
         aim_deg = 180.0 + pick[0]
@@ -780,6 +829,7 @@ func _new_battle(restart := false) -> void:
     charge = 0.0
     charging = false
     phase = Phase.AIM
+    pending_launch = false
     result_label.text = ""
     result_detail.text = ""
     result_panel.visible = false
@@ -1135,7 +1185,10 @@ func _unhandled_input(event: InputEvent) -> void:
             studio._finish(false)
         return
     if event.pressed and key == KEY_ESCAPE:
-        get_tree().quit(0)
+        if menu:
+            _open_menu()
+        else:
+            get_tree().quit(0)
         return
     if event.pressed and key == KEY_M and audio:
         audio.toggle()
@@ -1189,6 +1242,8 @@ func _update_hud() -> void:
     var sound_status := ""
     if audio:
         sound_status = "    M 音效 " + ("關" if audio.muted else "開")
+    if menu:
+        sound_status += "    CPU " + ArenaMenu.LEVELS[difficulty] + "    Esc 選單"
     lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)
     if league:
         lines.append("搶 4 分　第 %d 局　你 %d 比 %d CPU　N 新比賽" % [

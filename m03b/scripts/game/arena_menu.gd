@@ -1,0 +1,174 @@
+extends CanvasLayer
+
+signal started(league: bool, level: int)
+signal resumed
+
+const LEVELS := ["入門", "標準", "挑戰"]
+const MODES := ["搶四分賽", "經典單局"]
+const RULES := [
+    "先拿 4 分獲勝。青色軌道可加速，避開紅色缺口。\n停轉、倒地或時間勝 1 分，出界、落袋或爆裂 2 分，衝刺落袋 3 分。",
+    "封閉式場地，單局定勝負。沒有加速軌和落袋區。\n讓對手先停轉或倒地。使用自訂零件時，也能以爆裂取勝。"
+]
+const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
+var mode := 0
+var level := 1
+var settings: VBoxContainer
+var guide: VBoxContainer
+var rules: Label
+var tip: Label
+var start: Button
+var resume: Button
+var help: Button
+var back: Button
+var modes: Array[Button] = []
+var levels: Array[Button] = []
+
+func _label(parent: Control, text: String, size: int, color := "e5efff") -> Label:
+    var label := Label.new()
+    label.text = text
+    label.add_theme_font_size_override("font_size", size)
+    label.add_theme_color_override("font_color", Color(color))
+    parent.add_child(label)
+    return label
+
+func _style(color: String, border: String) -> StyleBoxFlat:
+    var style := StyleBoxFlat.new()
+    style.bg_color = Color(color)
+    style.set_corner_radius_all(8)
+    style.set_border_width_all(2)
+    style.border_color = Color(border)
+    return style
+
+func _button(parent: Control, title: String, action: Callable, primary := false) -> Button:
+    var b := Button.new()
+    b.text = title
+    b.custom_minimum_size.y = 42
+    b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    b.add_theme_font_size_override("font_size", 17)
+    b.add_theme_stylebox_override("normal", _style("136470", "4ddbd8") if primary else _style("16263c", "293f59"))
+    b.add_theme_stylebox_override("hover", _style("284365", "6da2cc"))
+    b.add_theme_stylebox_override("pressed", _style("104e60", "4de8df"))
+    b.add_theme_stylebox_override("focus", _style("00000000", "ffcd79"))
+    b.add_theme_color_override("font_pressed_color", Color("72fff2"))
+    b.pressed.connect(action)
+    parent.add_child(b)
+    return b
+
+func _row(parent: Control) -> HBoxContainer:
+    var row := HBoxContainer.new()
+    row.add_theme_constant_override("separation", 10)
+    parent.add_child(row)
+    return row
+
+func _ready() -> void:
+    process_mode = Node.PROCESS_MODE_ALWAYS
+    layer = 30
+    var shade := ColorRect.new()
+    shade.color = Color("050c1ce8")
+    add_child(shade)
+    shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    var scroll := ScrollContainer.new()
+    shade.add_child(scroll)
+    scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    scroll.follow_focus = true
+    var center := CenterContainer.new()
+    center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+    scroll.add_child(center)
+    var panel := PanelContainer.new()
+    var skin := _style("0b1629", "244461")
+    skin.content_margin_left = 24
+    skin.content_margin_right = 24
+    skin.content_margin_top = 16
+    skin.content_margin_bottom = 16
+    panel.add_theme_stylebox_override("panel", skin)
+    center.add_child(panel)
+    var box := VBoxContainer.new()
+    box.custom_minimum_size.x = 560
+    box.add_theme_constant_override("separation", 10)
+    panel.add_child(box)
+    _label(box, "SPIN   ARENA", 32, "55ece5")
+    settings = VBoxContainer.new()
+    box.add_child(settings)
+    settings.add_theme_constant_override("separation", 9)
+    _label(settings, "01    對戰模式     /     玩家 vs CPU", 15, "a4bed9")
+    var row := _row(settings)
+    for i in MODES.size():
+        var b := _button(row, MODES[i], _mode.bind(i))
+        b.toggle_mode = true
+        modes.append(b)
+    rules = _label(settings, "", 15)
+    rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    rules.custom_minimum_size.y = 64
+    _label(settings, "02    電腦難度", 15, "a4bed9")
+    row = _row(settings)
+    for i in LEVELS.size():
+        var b := _button(row, LEVELS[i], _level.bind(i))
+        b.toggle_mode = true
+        levels.append(b)
+    tip = _label(settings, "", 15, "ffcd79")
+    row = _row(settings)
+    resume = _button(row, "繼續對戰", _resume, true)
+    start = _button(row, "開始對戰", _start, true)
+    row = _row(settings)
+    help = _button(row, "操作教學", _guide.bind(true))
+    _button(row, "離開遊戲", get_tree().quit)
+    guide = VBoxContainer.new()
+    box.add_child(guide)
+    guide.hide()
+    guide.add_theme_constant_override("separation", 10)
+    _label(guide, "操作教學", 23)
+    for line in ["Q / E     切換玩家 / 電腦陀螺", "F / G     開啟玩家 / 電腦零件工坊",
+            "← →     調整方向             ↑ ↓     調整轉速", "空白鍵    按住蓄力，放開發射。力道會來回變化。",
+            "R            重打或進入下一局。搶四分賽按 N 重設比分。",
+            "M           音效開關              Esc    暫停並開啟選單",
+            "初次遊玩可先用預設方向，在力道接近中段時放開。"]:
+        _label(guide, line, 17)
+    back = _button(guide, "返回選單", _guide.bind(false), true)
+    hide()
+
+func open(league: bool, difficulty: int, continuing: bool) -> void:
+    _mode(0 if league else 1)
+    _level(difficulty)
+    resume.visible = continuing
+    start.text = "重開比賽（清除比分）" if continuing else "開始對戰"
+    show()
+    _guide(false)
+    if continuing:
+        resume.grab_focus()
+    else:
+        start.grab_focus()
+
+func _mode(i: int) -> void:
+    mode = i
+    rules.text = RULES[i]
+    for j in modes.size():
+        modes[j].set_pressed_no_signal(i == j)
+
+func _level(i: int) -> void:
+    level = i
+    tip.text = TIPS[i] + "　｜　新比賽生效"
+    for j in levels.size():
+        levels[j].set_pressed_no_signal(i == j)
+
+func _guide(active: bool) -> void:
+    settings.visible = not active
+    guide.visible = active
+    if active:
+        back.grab_focus()
+    else:
+        help.grab_focus()
+
+func _start() -> void:
+    started.emit(mode == 0, level)
+
+func _resume() -> void:
+    resumed.emit()
+
+func _input(event: InputEvent) -> void:
+    if visible and event.is_action_pressed("ui_cancel"):
+        get_viewport().set_input_as_handled()
+        if guide.visible:
+            _guide(false)
+        elif resume.visible:
+            _resume()
