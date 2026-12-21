@@ -19,7 +19,7 @@ jobs:
           base=https://github.com/godotengine/godot/releases/download/4.4.1-stable
           file=Godot_v4.4.1-stable_linux.x86_64
           curl -fsSL --retry 3 "$base/$file.zip" -o "$file.zip"
-          curl -fsSL --retry 3 "$base/SHA256-SUMS.txt" | grep -F "$file.zip" | sha256sum -c -
+          curl -fsSL --retry 3 "$base/SHA512-SUMS.txt" | grep -F "$file.zip" | sha512sum -c -
           unzip -q "$file.zip"
           mv "$file" godot
           chmod +x godot
