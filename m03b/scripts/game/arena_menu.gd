@@ -11,6 +11,8 @@ const RULES := [
 ]
 const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
 var cup := false
+var career := false
+var profile := preload("res://scripts/game/career.gd").new()
 var local_duel := false
 var opponents: Array[Button] = []
 var difficulty_label: Label
@@ -101,7 +103,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    5.4", 16, "ffbd80")
+    _label(banner, "競技場    /    5.5", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -109,8 +111,9 @@ func _ready() -> void:
     box.add_child(settings)
     settings.add_theme_constant_override("separation", 6)
     var row := _row(settings)
-    for title in ["玩家 vs CPU", "同機雙人", "八人錦標賽"]:
-        var choice := _button(row, title, _opponent.bind(opponents.size() == 1, opponents.size() == 2))
+    profile.restore()
+    for title in ["玩家 vs CPU", "同機雙人", "八人錦標賽", "玩家生涯"]:
+        var choice := _button(row, title, _opponent.bind(opponents.size() == 1, opponents.size() == 2, opponents.size() == 3))
         choice.toggle_mode = true
         opponents.append(choice)
     row = _row(settings)
@@ -157,26 +160,29 @@ func _ready() -> void:
     back = _button(guide, "返回選單", _guide.bind(false), true)
     hide()
 
-func _opponent(duel: bool, tournament := false) -> void:
+func _opponent(duel: bool, tournament := false, tour := false) -> void:
+    career = tour
+    opponents[3].set_pressed_no_signal(tour)
+    fields[0].get_parent().visible = not tour
     cup = tournament
     opponents[2].set_pressed_no_signal(cup)
-    modes[1].disabled = cup
-    _mode(0 if cup else mode)
+    modes[1].disabled = cup or career
+    _mode(0 if cup or career else mode)
     local_duel = duel
-    opponents[0].set_pressed_no_signal(not duel and not cup)
+    opponents[0].set_pressed_no_signal(not duel and not cup and not career)
     opponents[1].set_pressed_no_signal(duel)
-    difficulty_label.visible = not duel
-    difficulty_row.visible = not duel
-    tip.visible = not duel
+    difficulty_label.visible = not duel and not career
+    difficulty_row.visible = not duel and not career
+    tip.visible = not duel and not career
 
 func _field(index: int) -> void:
     field = index
     for i in fields.size():
         fields[i].set_pressed_no_signal(i == index)
 
-func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0, tournament := false) -> void:
+func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0, tournament := false, tour := false) -> void:
     _field(index)
-    _opponent(duel, tournament)
+    _opponent(duel, tournament, tour)
     _mode(0 if league else 1)
     _level(difficulty)
     resume.visible = continuing
@@ -191,6 +197,8 @@ func open(league: bool, difficulty: int, continuing: bool, duel := false, index 
 func _mode(i: int) -> void:
     mode = i
     rules.text = "單人淘汰賽，每輪搶 4 分。連勝三輪奪冠。\n其他場次由電腦模擬，對戰表按 R 繼續。" if cup else RULES[i]
+    if career:
+        rules.text = profile.summary() + "\n" + profile.route() + "\n" + (profile.warning if profile.warning else "勝利晉級，敗北重挑。每場結算自動存檔。")
     for j in modes.size():
         modes[j].set_pressed_no_signal(i == j)
 
