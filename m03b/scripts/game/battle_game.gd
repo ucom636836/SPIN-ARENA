@@ -76,6 +76,14 @@ var studio: Studio
 const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
 var menu: ArenaMenu
 var difficulty := 1
+var local_duel := false
+var p2_arrow: MeshInstance3D
+var p2_charging := false
+var p2_time := 0.0
+var p2_charge := 0.0
+var locked := [false, false]
+var first_name := "你"
+var second_name := "CPU"
 var paused_frame := 0
 var battle_ui: CanvasLayer
 var studio_layer: CanvasLayer
@@ -87,9 +95,15 @@ var player_type := 0
 var cpu_type := 0
 
 
+func _busy(top: DiagnosticTop) -> bool:
+    if local_duel and top == cpu:
+        return p2_charging or locked[1]
+    return charging or locked[0]
+
+
 func _choose_part(item: int, slot: int, top: DiagnosticTop) -> void:
     var w: Workshop = workshops[top]
-    if phase != Phase.AIM or charging or autoplay:
+    if phase != Phase.AIM or _busy(top) or autoplay:
         w.selectors[slot].select(w.parts[slot])
         return
     var selection := w.parts
@@ -109,7 +123,7 @@ func _assemble(top: DiagnosticTop, selection: Vector3i) -> void:
 
 
 func _select_type(top: DiagnosticTop, index: int) -> void:
-    if phase != Phase.AIM or charging or autoplay:
+    if phase != Phase.AIM or _busy(top) or autoplay:
         return
     if top == player:
         player_type = index
@@ -286,13 +300,16 @@ func _open_menu(continuing := true) -> void:
     if menu == null or menu.visible:
         return
     charging = false
+    p2_charging = false
     if phase == Phase.AIM:
+        locked.fill(false)
+        p2_charge = 0.0
         charge = 0.0
         audio.loop.stop()
     paused_frame = Engine.get_physics_frames()
     battle_ui.hide()
     get_tree().paused = true
-    menu.open(league, difficulty, continuing)
+    menu.open(league, difficulty, continuing, local_duel)
 
 
 func _resume_match() -> void:
@@ -306,6 +323,11 @@ func _resume_match() -> void:
 func _start_match(use_league: bool, level: int) -> void:
     if menu.resume.visible:
         seed_value += 1
+    local_duel = menu.local_duel
+    first_name = "P1" if local_duel else "你"
+    second_name = "P2" if local_duel else "CPU"
+    aim_deg = 180.0
+    spin_rpm = 1500.0
     league = use_league
     difficulty = level
     _resume_match()
@@ -403,6 +425,11 @@ func _build_world() -> void:
     arrow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     aim_arrow.material_override = arrow_mat
     add_child(aim_arrow)
+    p2_arrow = aim_arrow.duplicate()
+    p2_arrow.material_override = arrow_mat.duplicate()
+    p2_arrow.material_override.albedo_color = Color("ff765a")
+    p2_arrow.hide()
+    add_child(p2_arrow)
 
     studio_layer = CanvasLayer.new()
     studio_layer.layer = 10
@@ -525,8 +552,8 @@ func _update_gauges() -> void:
     for top in _gauges:
         var g: Dictionary = _gauges[top]
         var index := player_type if top == player else cpu_type
-        g.title.text = ("你 · " if top == player else "CPU · ") + TOP_NAMES[index]
-        var picking := phase == Phase.AIM and not autoplay and not charging
+        g.title.text = (first_name if top == player else second_name) + " · " + TOP_NAMES[index]
+        var picking := phase == Phase.AIM and not autoplay and not _busy(top)
         var w: Workshop = workshops[top]
         if w.active:
             g.title.text += " · " + Workshop.CAPS[w.parts.x]
@@ -809,6 +836,16 @@ func _new_battle(restart := false) -> void:
         cpu_speed = cpu_launch[1]
         cpu_rpm = cpu_launch[2]
 
+    locked.fill(false)
+    p2_charging = false
+    p2_charge = 0.0
+    if local_duel:
+        cpu_aim_deg = 0.0
+        cpu_rpm = 1500.0
+        cpu_speed = SPEED_MIN
+        aim_deg = 180.0
+        spin_rpm = 1500.0
+
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
     for top in [player, cpu]:
@@ -1042,20 +1079,23 @@ func _end_battle() -> void:
         if circuit.complete():
             text = "你贏得比賽" if judge.winner == 1 else "CPU 贏得比賽"
         print("League round %d score %s rails %s" % [circuit.round_no, circuit.score, circuit.triggers])
+    if local_duel and judge.winner != 0:
+        text = "P%d %s" % [judge.winner, "贏得比賽" if league and circuit.complete() else "贏得本局"]
     if audio:
-        audio.finish(judge.reason, judge.winner, league and circuit.complete())
+        var sound_winner := 1 if local_duel and judge.winner != 0 else judge.winner
+        audio.finish(judge.reason, sound_winner, league and circuit.complete())
     var why := {"dash": "衝刺落袋", "pocket": "落袋", "out": "出界", "both_exit": "同時離場",
         "burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
     var d: PackedStringArray = []
     d.append("時間 %.2f 秒    碰撞 %d 次    最大撞擊 %.2f m/s" % [judge.end_time, hits, _max_hit_dv])
-    d.append("你    發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+    d.append(first_name + "    發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
         aim_deg, player_speed, spin_rpm, player.current_rpm(), player.current_tilt_deg()])
-    d.append("CPU  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+    d.append(second_name + "  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
         cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
     if league:
-        d.append("你 %d 比 %d CPU　本局 +%d　R %s" % [circuit.score.x, circuit.score.y,
+        d.append("%s %d 比 %d %s　本局 +%d　R %s" % [first_name, circuit.score.x, circuit.score.y, second_name,
             circuit.awarded, "新比賽" if circuit.complete() else "下一局"])
     else:
         d.append("按 R 開始下一場")
@@ -1109,8 +1149,8 @@ func _process(delta: float) -> void:
     if studio != null:
         return
     if audio:
-        if phase == Phase.AIM and charging:
-            audio.sustain("charge", 0.7 + charge * 1.7)
+        if phase == Phase.AIM and (charging or p2_charging):
+            audio.sustain("charge", 0.7 + (charge if charging else p2_charge) * 1.7)
         elif phase == Phase.BATTLE and not pending_launch:
             audio.sustain("spin", maxf(player.current_rpm(), cpu.current_rpm()) / 1400.0)
         elif audio.loop.playing:
@@ -1137,12 +1177,13 @@ func _process(delta: float) -> void:
             _shot("result")
             _next_autoplay()
     if phase == Phase.AIM and not autoplay:
-        var turn := 0.0
-        if Input.is_key_pressed(KEY_LEFT) or Input.is_key_pressed(KEY_A):
-            turn += 1.0
-        if Input.is_key_pressed(KEY_RIGHT) or Input.is_key_pressed(KEY_D):
-            turn -= 1.0
-        aim_deg = fposmod(aim_deg + turn * AIM_STEP_DEG * delta, 360.0)
+        if not locked[0]:
+            aim_deg = _turn(aim_deg, delta, KEY_A, KEY_D, not local_duel)
+        if local_duel and not locked[1]:
+            cpu_aim_deg = _turn(cpu_aim_deg, delta, KEY_LEFT, KEY_RIGHT)
+            if p2_charging:
+                p2_time += delta
+                p2_charge = 0.5 - 0.5 * cos(TAU * p2_time / CHARGE_PERIOD_S)
         if charging:
             charge_t += delta
             charge = 0.5 - 0.5 * cos(TAU * charge_t / CHARGE_PERIOD_S)
@@ -1155,13 +1196,21 @@ func _process(delta: float) -> void:
     _update_gauges()
 
 
+func _turn(angle: float, delta: float, left: Key, right: Key, arrows := false) -> float:
+    var plus := Input.is_key_pressed(left) or (arrows and Input.is_key_pressed(KEY_LEFT))
+    var minus := Input.is_key_pressed(right) or (arrows and Input.is_key_pressed(KEY_RIGHT))
+    var turn := int(plus) - int(minus)
+    return fposmod(angle + turn * AIM_STEP_DEG * delta, 360.0)
+
+
 func _open_studio(top: DiagnosticTop) -> void:
-    if studio != null or charging or autoplay or phase != Phase.AIM:
+    if studio != null or charging or p2_charging or _busy(top) or autoplay or phase != Phase.AIM:
         return
     studio = Studio.new()
+    studio.local_duel = local_duel
     studio.cpu = top == cpu
     if studio.cpu:
-        studio.save_path = "user://spin_cpu.cfg"
+        studio.save_path = "user://spin_p2.cfg" if local_duel else "user://spin_cpu.cfg"
     studio.initial = workshops[top].parts
     studio.closed.connect(_close_studio.bind(top), CONNECT_ONE_SHOT)
     battle_ui.hide()
@@ -1207,6 +1256,9 @@ func _unhandled_input(event: InputEvent) -> void:
         return
     if phase != Phase.AIM or autoplay:
         return
+    if local_duel:
+        _duel_key(key, event.pressed)
+        return
     if event.pressed and not charging and key == KEY_Q:
         _select_type(player, (player_type + 1) % TOP_IDS.size())
     elif event.pressed and not charging and key == KEY_E:
@@ -1225,16 +1277,56 @@ func _unhandled_input(event: InputEvent) -> void:
             _launch()
 
 
+func _duel_key(key: int, down: bool) -> void:
+    if down and key == KEY_Q:
+        _select_type(player, (player_type + 1) % TOP_IDS.size())
+    elif down and key == KEY_E:
+        _select_type(cpu, (cpu_type + 1) % TOP_IDS.size())
+    elif down and not locked[0] and key in [KEY_W, KEY_S]:
+        spin_rpm = clampf(spin_rpm + (RPM_STEP if key == KEY_W else -RPM_STEP), RPM_MIN, RPM_MAX)
+    elif down and not locked[1] and key in [KEY_UP, KEY_DOWN]:
+        cpu_rpm = clampf(cpu_rpm + (RPM_STEP if key == KEY_UP else -RPM_STEP), RPM_MIN, RPM_MAX)
+    elif key == KEY_SPACE and not locked[0]:
+        if down and not charging:
+            charging = true
+            charge_t = 0.0
+            charge = 0.0
+        elif not down and charging:
+            charging = false
+            locked[0] = true
+    elif key in [KEY_ENTER, KEY_KP_ENTER] and not locked[1]:
+        if down and not p2_charging:
+            p2_charging = true
+            p2_time = 0.0
+            p2_charge = 0.0
+        elif not down and p2_charging:
+            p2_charging = false
+            locked[1] = true
+    if locked[0] and locked[1]:
+        cpu_speed = lerpf(SPEED_MIN, SPEED_MAX, p2_charge)
+        _launch()
+
+
 func _update_arrow() -> void:
     aim_arrow.visible = phase == Phase.AIM
-    if not aim_arrow.visible:
-        return
-    var length: float = 0.02 + 0.08 * (charge if charging else 0.5)
-    var dir := Vector3(cos(deg_to_rad(aim_deg)), 0.0, -sin(deg_to_rad(aim_deg)))
-    var start := Vector3(START_RADIUS, 0.004, 0.0)
-    # Scale the arrow along its own length, then turn it to the aim.
-    aim_arrow.basis = Basis(Vector3.UP, deg_to_rad(aim_deg)) * Basis.from_scale(Vector3(length, 1.0, 1.0))
-    aim_arrow.position = start + dir * (length * 0.5 + 0.03)
+    p2_arrow.visible = local_duel and phase == Phase.AIM
+    if aim_arrow.visible:
+        _point(aim_arrow, START_RADIUS, aim_deg, charge if _busy(player) else 0.5)
+    if p2_arrow.visible:
+        _point(p2_arrow, -START_RADIUS, cpu_aim_deg, p2_charge if _busy(cpu) else 0.5)
+
+
+func _point(arrow: MeshInstance3D, x: float, angle: float, power: float) -> void:
+    var length := 0.02 + 0.08 * power
+    var dir := Vector3(cos(deg_to_rad(angle)), 0.0, -sin(deg_to_rad(angle)))
+    arrow.basis = Basis(Vector3.UP, deg_to_rad(angle)) * Basis.from_scale(Vector3(length, 1.0, 1.0))
+    arrow.position = Vector3(x, 0.004, 0.0) + dir * (length * 0.5 + 0.03)
+
+
+func _duel_status(i: int, angle: float, rpm: float, power: float, held: bool) -> String:
+    var hint := "A/D W/S 空白" if i == 0 else "←/→ ↑/↓ Enter"
+    var status := "已就緒" if locked[i] else ("蓄力中" if held else hint)
+    return "P%d  %.0f°  %.0f RPM  %.2f m/s  %s" % [i + 1, angle, rpm, lerpf(SPEED_MIN, SPEED_MAX, power), status]
 
 
 func _update_hud() -> void:
@@ -1243,13 +1335,18 @@ func _update_hud() -> void:
     if audio:
         sound_status = "    M 音效 " + ("關" if audio.muted else "開")
     if menu:
-        sound_status += "    CPU " + ArenaMenu.LEVELS[difficulty] + "    Esc 選單"
+        sound_status += ("    同機雙人" if local_duel else "    CPU " + ArenaMenu.LEVELS[difficulty]) + "    Esc 選單"
     lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)
     if league:
-        lines.append("搶 4 分　第 %d 局　你 %d 比 %d CPU　N 新比賽" % [
-            circuit.round_no, circuit.score.x, circuit.score.y])
+        lines.append("搶 4 分　第 %d 局　%s %d 比 %d %s　N 新比賽" % [
+            circuit.round_no, first_name, circuit.score.x, circuit.score.y, second_name])
     match phase:
         Phase.AIM:
+            if local_duel:
+                lines.append(_duel_status(0, aim_deg, spin_rpm, charge, charging))
+                lines.append(_duel_status(1, cpu_aim_deg, cpu_rpm, p2_charge, p2_charging))
+                hud.text = "\n".join(lines)
+                return
             lines.append("方向 %.0f°（←/→）  轉速 %.0f RPM（↑/↓）" % [aim_deg, spin_rpm])
             lines.append("按住空白鍵蓄力，放開發射    力道 %.2f m/s" % lerpf(SPEED_MIN, SPEED_MAX, charge))
         _:
@@ -1260,12 +1357,12 @@ func _update_hud() -> void:
                 t = judge.end_time   # the tops keep moving; the battle does not
             lines.append("時間 %.1f / %.0f 秒    碰撞 %d 次" % [minf(t, 30.0), test.battle_time_limit_s, hits])
             if league and phase == Phase.BATTLE:
-                lines.append("R 重打本局　加速軌　你 %s　CPU %s" % [
-                    "衝刺中" if t <= circuit.boosted[0] else "—",
+                lines.append("R 重打本局　加速軌　%s %s　%s %s" % [first_name,
+                    "衝刺中" if t <= circuit.boosted[0] else "—", second_name,
                     "衝刺中" if t <= circuit.boosted[1] else "—"])
             if burst.enabled:
-                lines.append("固鎖剩餘   你 %d%%    CPU %d%%" % [
-                    ceili(100 * maxf(0, 1 - burst.damage.x)), ceili(100 * maxf(0, 1 - burst.damage.y))])
+                lines.append("固鎖剩餘   %s %d%%    %s %d%%" % [first_name,
+                    ceili(100 * maxf(0, 1 - burst.damage.x)), second_name, ceili(100 * maxf(0, 1 - burst.damage.y))])
             if _last_hit_age < HIT_TEXT_S:
                 lines.append("撞擊！速度變化 %.2f m/s" % _last_hit_dv)
     hud.text = "\n".join(lines)

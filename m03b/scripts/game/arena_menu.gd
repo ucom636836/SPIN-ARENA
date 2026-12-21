@@ -10,6 +10,10 @@ const RULES := [
     "封閉式場地，單局定勝負。沒有加速軌和落袋區。\n讓對手先停轉或倒地。使用自訂零件時，也能以爆裂取勝。"
 ]
 const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
+var local_duel := false
+var opponents: Array[Button] = []
+var difficulty_label: Label
+var difficulty_row: HBoxContainer
 var mode := 0
 var level := 1
 var settings: VBoxContainer
@@ -91,8 +95,12 @@ func _ready() -> void:
     settings = VBoxContainer.new()
     box.add_child(settings)
     settings.add_theme_constant_override("separation", 9)
-    _label(settings, "01    對戰模式     /     玩家 vs CPU", 15, "a4bed9")
     var row := _row(settings)
+    for title in ["玩家 vs CPU", "同機雙人"]:
+        var choice := _button(row, title, _opponent.bind(opponents.size() == 1))
+        choice.toggle_mode = true
+        opponents.append(choice)
+    row = _row(settings)
     for i in MODES.size():
         var b := _button(row, MODES[i], _mode.bind(i))
         b.toggle_mode = true
@@ -100,8 +108,9 @@ func _ready() -> void:
     rules = _label(settings, "", 15)
     rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     rules.custom_minimum_size.y = 64
-    _label(settings, "02    電腦難度", 15, "a4bed9")
+    difficulty_label = _label(settings, "電腦難度", 15, "a4bed9")
     row = _row(settings)
+    difficulty_row = row
     for i in LEVELS.size():
         var b := _button(row, LEVELS[i], _level.bind(i))
         b.toggle_mode = true
@@ -118,8 +127,11 @@ func _ready() -> void:
     guide.hide()
     guide.add_theme_constant_override("separation", 10)
     _label(guide, "操作教學", 23)
-    for line in ["Q / E     切換玩家 / 電腦陀螺", "F / G     開啟玩家 / 電腦零件工坊",
-            "← →     調整方向             ↑ ↓     調整轉速", "空白鍵    按住蓄力，放開發射。力道會來回變化。",
+    for line in ["Q / E     切換雙方陀螺          F / G     開啟各自工坊",
+            "雙人 P1    A/D 瞄準，W/S 轉速，空白鍵蓄力",
+            "雙人 P2    ←/→ 瞄準，↑/↓ 轉速，Enter 蓄力",
+            "放開即鎖定，雙方就緒後同步發射。可輪流蓄力。",
+            "單人    方向鍵調整方向及轉速，空白鍵蓄力，放開發射。",
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
             "M           音效開關              Esc    暫停並開啟選單",
             "初次遊玩可先用預設方向，在力道接近中段時放開。"]:
@@ -127,7 +139,16 @@ func _ready() -> void:
     back = _button(guide, "返回選單", _guide.bind(false), true)
     hide()
 
-func open(league: bool, difficulty: int, continuing: bool) -> void:
+func _opponent(duel: bool) -> void:
+    local_duel = duel
+    opponents[0].set_pressed_no_signal(not duel)
+    opponents[1].set_pressed_no_signal(duel)
+    difficulty_label.visible = not duel
+    difficulty_row.visible = not duel
+    tip.visible = not duel
+
+func open(league: bool, difficulty: int, continuing: bool, duel := false) -> void:
+    _opponent(duel)
     _mode(0 if league else 1)
     _level(difficulty)
     resume.visible = continuing

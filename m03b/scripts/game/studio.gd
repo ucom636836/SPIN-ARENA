@@ -23,6 +23,7 @@ var pitch := 0.66
 var rng := RandomNumberGenerator.new()
 var save_path := "user://spin_player.cfg"
 var cpu := false
+var local_duel := false
 var initial := Vector3i.ZERO
 
 
@@ -36,7 +37,10 @@ func _ready() -> void:
     resized.connect(_fit)
     _fit()
     _label("SPIN ARENA  /  M4.4     組裝工坊", 24, 15, 23, accent)
-    _label("電腦配置" if cpu else "玩家配置", 778, 19, 18, MUTED)
+    var owner := "電腦配置" if cpu else "玩家配置"
+    if local_duel:
+        owner = "P2 配置" if cpu else "P1 配置"
+    _label(owner, 778, 19, 18, MUTED)
     _card(24, 64, 408, 376)
     _card(446, 64, 450, 376)
     _preview()
