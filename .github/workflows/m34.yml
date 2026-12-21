@@ -1,0 +1,51 @@
+name: M3.4 contact benchmark
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare Godot 4.4.1 and Xvfb
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot/releases/download/4.4.1-stable
+          file=Godot_v4.4.1-stable_linux.x86_64
+          curl -fsSL --retry 3 "$base/$file.zip" -o "$file.zip"
+          curl -fsSL --retry 3 "$base/SHA256-SUMS.txt" | grep -F "$file.zip" | sha256sum -c -
+          unzip -q "$file.zip"
+          mv "$file" godot
+          chmod +x godot
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          which xvfb-run
+      - name: Build temporary Linux extension
+        run: |
+          set -eu
+          git clone --depth 1 --branch godot-4.3-stable https://github.com/godotengine/godot-cpp.git "$RUNNER_TEMP/bindings"
+          cd "$RUNNER_TEMP/bindings"
+          python3 -c 'import binding_generator as b; b.generate_bindings("gdextension/extension_api.json", True)'
+          mkdir obj
+          # Compile the binding units needed by SpinNative. Preserve directory
+          # names in object paths to avoid the two object.cpp files colliding.
+          sources=(src/*.cpp src/{core,variant,classes}/*.cpp gen/src/variant/*.cpp
+            gen/src/classes/{object,ref_counted,os,engine,worker_thread_pool,file_access,image,resource,xml_parser,class_db_singleton,node,main_loop,window,viewport,canvas_item,control,style_box,texture2d,texture,mesh,material}.cpp
+            "$GITHUB_WORKSPACE"/native/src/*.cpp)
+          printf '%s\0' "${sources[@]}" | xargs -0 -P 3 -n 1 bash -c '
+            g++ -std=c++17 -O2 -fPIC -fvisibility=hidden -ffp-contract=off -fno-fast-math -Iinclude -Igen/include -Igdextension -c "$1" -o "obj/${1//\//_}.o"' _
+          cd "$GITHUB_WORKSPACE/m03b"
+          g++ -shared -Wl,-z,defs "$RUNNER_TEMP"/bindings/obj/*.o -o bin/bench.so
+          printf '\nlinux.x86_64 = "res://bin/bench.so"\n' >> bin/spin_native.gdextension
+          cp jolt_override.cfg override.cfg
+          godot --headless --editor --quit
+          godot --headless --script res://scripts/tests/top_compare.gd
+      - name: Measure physics and rendered frames
+        run: |
+          lscpu | grep 'Model name'
+          xvfb-run -a -s '-screen 0 1280x720x24' python3 native/benchmark_m34.py
