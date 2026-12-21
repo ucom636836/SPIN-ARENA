@@ -36,6 +36,7 @@ var a: DiagnosticTop
 var b: DiagnosticTop
 var friction: float = 0.0
 var bounce: float = 0.0
+var _native: Object
 var _frame: int = -1
 
 
@@ -44,6 +45,13 @@ func _init(top_a: DiagnosticTop, top_b: DiagnosticTop, mu: float, e: float) -> v
     b = top_b
     friction = mu
     bounce = e
+    var args := OS.get_cmdline_user_args()
+    if not args.has("native_contact=off") and ClassDB.class_exists("SpinNative"):
+        var candidate: Object = ClassDB.instantiate("SpinNative")
+        if candidate != null and candidate.has_method("solve_pair"):
+            _native = candidate
+    if args.has("native_contact=on") and _native == null:
+        push_error("native_contact=on requires SpinNative M3.3 for top contacts")
 
 
 # True if this physics step has already been run for both tops.
@@ -68,7 +76,47 @@ func run_pair(me: DiagnosticTop, state: PhysicsDirectBodyState3D) -> void:
         _solve(other_state, state)
     other.finish_step(other_state)
 
+func _snapshot(top: DiagnosticTop, state: PhysicsDirectBodyState3D) -> Dictionary:
+    var xf := state.transform
+    var rot := xf.basis.orthonormalized()
+    return {
+        "rot": rot, "com": xf.origin + rot * top.center_of_mass,
+        "v": state.linear_velocity, "inertia": top.inertia,
+        "gyro": top._use_gyroscopic(), "l": top._momentum, "w": top._true_omega,
+        "parts": top.contact_parts(xf.origin, rot.y), "name": String(top.name).to_lower(),
+    }
+
+
 func _solve(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
+    if _native == null:
+        _solve_reference(sa, sb)
+        return
+    var result: Dictionary = _native.solve_pair(_snapshot(a, sa), _snapshot(b, sb), {
+        "h": 1.0 / Engine.physics_ticks_per_second, "mass": DiagnosticTop.MASS,
+        "radius": DiagnosticTop.RADIUS, "gap": DiagnosticTop.CONTACT_GAP,
+        "threshold": DiagnosticTop.EDGE_BOUNCE_THRESHOLD, "margin": CULL_MARGIN,
+        "iterations": ITERATIONS, "slop": DiagnosticTop.ARENA_SLOP,
+        "touch": a.touch_tolerance, "friction": friction, "bounce": bounce,
+    })
+    if result.is_empty():
+        return
+    var shift: Vector3 = result.shift
+    if shift != Vector3.ZERO:
+        var xa := sa.transform
+        xa.origin += shift * 0.5
+        sa.transform = xa
+        var xb := sb.transform
+        xb.origin -= shift * 0.5
+        sb.transform = xb
+    var mine: Array[Dictionary] = []
+    var theirs: Array[Dictionary] = []
+    mine.assign(result.mine)
+    theirs.assign(result.theirs)
+    a.apply_contact_change(sa, result.va - sa.linear_velocity, result.dla, mine)
+    b.apply_contact_change(sb, result.vb - sb.linear_velocity, result.dlb, theirs)
+
+
+func _solve_reference(sa: PhysicsDirectBodyState3D, sb: PhysicsDirectBodyState3D) -> void:
     var me: DiagnosticTop = a
     var other: DiagnosticTop = b
     var h: float = 1.0 / Engine.physics_ticks_per_second
