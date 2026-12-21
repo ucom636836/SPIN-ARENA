@@ -3,6 +3,10 @@ extends Node
 # Generate mono PCM once per scene. No files, global RNG or bus changes.
 const RATE := 22050
 const CUES := {
+    "orbit": [0.46, 380, 970, 0.04],
+    "guard": [0.38, 255, 78, 0.18],
+    "strike": [0.25, 1800, 96, 0.55],
+    "recharge": [0.62, 220, 1320, 0.01],
     "launch": [0.24, 1040, 115, 0.45],
     "hit": [0.13, 920, 710, 0.38],
     "rail": [0.29, 210, 1590, 0.12],

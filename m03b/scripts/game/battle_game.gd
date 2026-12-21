@@ -76,6 +76,9 @@ var studio: Studio
 const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
 var menu: ArenaMenu
 const Venue := preload("res://scripts/game/venue.gd")
+const Skills := preload("res://scripts/game/skills.gd")
+var skills := Skills.new()
+var skill_art: Array[Node3D] = []
 var field := 0
 var venue: Venue
 var difficulty := 1
@@ -600,6 +603,10 @@ func _update_gauges() -> void:
                 view.size = Vector2(h * 360 / 284, h)
                 view.position = Vector2(area.get_center().x - view.size.x / 2, area.position.y - h - 3)
                 view.refresh(top, str(w.parts) if w.active else str(index))
+        if not autoplay and phase != Phase.RESULT:
+            var side := 0 if top == player else 1
+            var hotkey := "Z" if side == 0 else ("O" if local_duel else "自動")
+            g.title.text += "\n" + skills.status(side, index, hotkey)
         w.panel.visible = picking
         g.picker.visible = picking
         g.rpm.visible = not picking
@@ -810,6 +817,11 @@ func _random_launch() -> PackedFloat64Array:
 
 
 func _new_battle(restart := false) -> void:
+    for effect in skill_art:
+        if is_instance_valid(effect):
+            effect.free()
+    skill_art.clear()
+    skills = Skills.new()
     for tween in departures:
         tween.kill()
     departures.clear()
@@ -1022,7 +1034,10 @@ func _physics_process(delta: float) -> void:
             var gap := player.current_rpm() - cpu.current_rpm()
             judge.winner = 0 if absf(gap) < 0.01 else (1 if gap > 0 else 2)
         _end_battle()
-    elif league:
+        return
+    if not autoplay and not _benchmark:
+        skills.tick(self, t, delta, _in_hit and not previous_contact)
+    if league:
         for i in 2:
             var previous: int = circuit.triggers[i]
             circuit.rail(player if i == 0 else cpu, i, t)
@@ -1275,6 +1290,10 @@ func _unhandled_input(event: InputEvent) -> void:
         else:
             get_tree().quit(0)
         return
+    if event.pressed and not autoplay and phase != Phase.RESULT:
+        if key == KEY_Z or (local_duel and key == KEY_O):
+            skills.toggle(0 if key == KEY_Z else 1)
+            return
     if event.pressed and key == KEY_C and venue:
         venue.tracking = not venue.tracking
         if not venue.tracking:
