@@ -109,6 +109,12 @@ var _aim_wait: float = 0.0
 var aim_hold_s: float = 0.0
 var _shot_times: Array[float] = []
 var _frame_ms: Array[float] = []
+# Fixed FPS supplies synthetic delta. Measure real intervals between process
+# callbacks and elapsed time between launch and the deciding physics tick.
+var _benchmark := false
+var _start_us: int
+var _last_us: int
+var _intervals: Array[int] = []
 var _result_wait: int = -1
 var player_launch: PackedFloat64Array = []
 var cpu_launch: PackedFloat64Array = []
@@ -141,6 +147,7 @@ func _ready() -> void:
     var args := _parse_args()
     seed_value = int(args.get("seed", "1"))
     autoplay = args.has("autoplay")
+    _benchmark = args.has("benchmark")
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -617,6 +624,10 @@ func _physics_process(delta: float) -> void:
         PhysicsStateReset.launch_second(test, cpu)
         pending_launch = false
         launch_frame = Engine.get_physics_frames()
+        if _benchmark:
+            _intervals.clear()
+            _last_us = 0
+            _start_us = Time.get_ticks_usec()
         return
     if not (player.active and cpu.active):
         return
@@ -649,6 +660,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _end_battle() -> void:
+    if _benchmark:
+        _report_benchmark(Time.get_ticks_usec() - _start_us)
     phase = Phase.RESULT
     var text: String
     match judge.winner:
@@ -723,6 +736,11 @@ func _process(delta: float) -> void:
             _shot("aim")
             _launch()
     if phase == Phase.BATTLE and launch_frame >= 0 and not pending_launch:
+        if _benchmark:
+            var now := Time.get_ticks_usec()
+            if _last_us != 0:
+                _intervals.append(now - _last_us)
+            _last_us = now
         _frame_ms.append(delta * 1000.0)
         var t: float = float(Engine.get_physics_frames() - launch_frame) / test.physics_hz
         if not _shot_times.is_empty() and t >= _shot_times[0]:
@@ -803,3 +821,21 @@ func _update_hud() -> void:
             if _last_hit_age < HIT_TEXT_S:
                 lines.append("撞擊！速度變化 %.2f m/s" % _last_hit_dv)
     hud.text = "\n".join(lines)
+
+
+func _report_benchmark(elapsed: int) -> void:
+    var steps := Engine.get_physics_frames() - launch_frame
+    _intervals.sort()
+    var n := _intervals.size()
+    var late := 0
+    for us in _intervals:
+        if us * 60 > 1000000:
+            late += 1
+    print("BENCH ", JSON.stringify({
+        "seed": seed_value, "hz": test.physics_hz, "steps": steps,
+        "display": DisplayServer.get_name(), "elapsed_us": elapsed,
+        "engine": ProjectSettings.get_setting("physics/3d/physics_engine"),
+        "frames": n, "over_60hz": late,
+        "p95_us": _intervals[ceili(n * 0.95) - 1] if n else 0,
+        "max_us": _intervals[-1] if n else 0,
+    }))
