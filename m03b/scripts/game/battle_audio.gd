@@ -30,10 +30,12 @@ var stage_voices: Array[AudioStreamPlayer] = []
 var voices: Array[AudioStreamPlayer] = []
 var loop: AudioStreamPlayer
 var muted := false
+const Jukebox := preload("res://scripts/game/jukebox.gd")
 var cursor := 0
 var last_hit := -1.0
 
 func _ready() -> void:
+    Jukebox.ensure_buses()
     for key in CUES:
         clips[key] = _synthesize(key)
     for i in 7:
@@ -49,6 +51,8 @@ func _ready() -> void:
         var channel := AudioStreamPlayer.new()
         add_child(channel)
         stage_voices.append(channel)
+    for child in get_children():
+        child.bus = "SFX"
 
 func special(side: int, key: String) -> void:
     if muted:

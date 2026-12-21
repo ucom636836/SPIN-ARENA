@@ -83,6 +83,8 @@ var skill_art: Array[Node3D] = []
 const Showcase := preload("res://scripts/game/showcase.gd")
 # M6.2: this round's VS card, entrances and celebration (visual only).
 var showcase: Array[Node] = []
+const Jukebox := preload("res://scripts/game/jukebox.gd")
+var jukebox: Node
 var field := 0
 var venue: Venue
 const Tournament := preload("res://scripts/game/tournament.gd")
@@ -284,6 +286,10 @@ func _ready() -> void:
         audio = BattleAudio.new()
         audio.muted = args.has("mute")
         add_child(audio)
+        jukebox = Jukebox.new()
+        jukebox.source = _music_track
+        add_child(jukebox)
+        jukebox.set_muted(audio.muted)
         if not args.has("no_fx"):
             fx = BattleFX.new()
             add_child(fx)
@@ -319,6 +325,7 @@ func _ready() -> void:
     _new_battle()
     if not autoplay and not _benchmark:
         menu = ArenaMenu.new()
+        menu.jukebox = jukebox
         add_child(menu)
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
@@ -1020,6 +1027,13 @@ func _present_round() -> void:
         showcase.append(entry)
 
 
+# M6.3: the jukebox asks every frame which track fits: the menu's, or the phase's.
+func _music_track() -> String:
+    if menu and menu.visible:
+        return "menu"
+    return ["aim", "battle", "result"][phase]
+
+
 func _stage_cue(slot: int, key: String, gain: float, pitch: float) -> void:
     if audio:
         audio.stage(slot, key, gain, pitch)
@@ -1513,6 +1527,7 @@ func _unhandled_input(event: InputEvent) -> void:
         return
     if event.pressed and key == KEY_M and audio:
         audio.toggle()
+        jukebox.set_muted(audio.muted)
         return
     if event.pressed and key in [KEY_F, KEY_G]:
         _open_studio(player if key == KEY_F else cpu)
@@ -1605,7 +1620,7 @@ func _update_hud() -> void:
     var lines: PackedStringArray = []
     var sound_status := ""
     if audio:
-        sound_status = "    M 音效 " + ("關" if audio.muted else "開")
+        sound_status = "    M 聲音 " + ("關" if audio.muted else "開")
     if menu:
         sound_status += ("    同機雙人" if local_duel else "    CPU " + ArenaMenu.LEVELS[difficulty]) + "    Esc 選單"
     lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)

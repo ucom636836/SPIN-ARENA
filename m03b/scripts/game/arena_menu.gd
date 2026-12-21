@@ -11,6 +11,8 @@ const RULES := [
 ]
 const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
 var cup := false
+var jukebox: Node            # M6.3: interface sounds and volumes; null in tests without audio
+var sliders: Array[HSlider] = []
 var career := false
 var profile := preload("res://scripts/game/career.gd").new()
 var local_duel := false
@@ -66,9 +68,21 @@ func _button(parent: Control, title: String, action: Callable, primary := false)
     b.add_theme_stylebox_override("pressed", _style("104e60", "4de8df"))
     b.add_theme_stylebox_override("focus", _style("00000000", "ffcd79"))
     b.add_theme_color_override("font_pressed_color", Color("72fff2"))
+    b.pressed.connect(_sound.bind("press"))   # before the action, which may hide the menu
     b.pressed.connect(action)
+    b.focus_entered.connect(_sound.bind("move"))
+    b.mouse_entered.connect(_sound.bind("move"))
     parent.add_child(b)
     return b
+
+func _sound(kind: String) -> void:
+    if jukebox and visible:
+        jukebox.play_ui(kind)
+
+func _volume(value: float, bus: String) -> void:
+    if jukebox:
+        jukebox.set_volume(bus, value / 100.0)
+        _sound("slide")
 
 func _row(parent: Control) -> HBoxContainer:
     var row := HBoxContainer.new()
@@ -110,7 +124,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    6.2", 16, "ffbd80")
+    _label(banner, "競技場    /    6.3", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -144,6 +158,20 @@ func _ready() -> void:
         b.toggle_mode = true
         levels.append(b)
     tip = _label(settings, "", 15, "ffcd79")
+    row = _row(settings)
+    for pair in [["音樂", "Music"], ["音效", "SFX"]]:
+        var name := _label(row, pair[0], 15, "a4bed9")
+        name.custom_minimum_size.x = 40
+        var slider := HSlider.new()
+        slider.max_value = 100
+        slider.step = 5
+        slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+        slider.value = jukebox.volume[pair[1]] * 100.0 if jukebox else 0.0
+        slider.editable = jukebox != null
+        slider.value_changed.connect(_volume.bind(pair[1]))
+        row.add_child(slider)
+        sliders.append(slider)
     row = _row(settings)
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
@@ -181,7 +209,8 @@ func _ready() -> void:
             "放開即鎖定，雙方就緒後同步發射。可輪流蓄力。",
             "單人    方向鍵調整方向及轉速，空白鍵蓄力，放開發射。",
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
-            "M           音效開關    C 切換鏡頭    Esc    暫停並開啟選單",
+            "M           聲音開關    C 切換鏡頭    Esc    暫停並開啟選單",
+            "選單可分別調整音樂和音效音量，設定會保存。",
             "Z（P1）或 O（P2）預約技能，滿能量施放，每局一次。"]:
         _label(guide, line, 17)
     back = _button(guide, "返回選單", _guide.bind(false), true)
