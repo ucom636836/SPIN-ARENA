@@ -38,16 +38,21 @@ func read_slot(slot: int) -> Dictionary:
     if parser.parse(file.get_as_text()) != OK:
         return {}
     var data = parser.data
-    if not data is Dictionary or data.get("version") not in [1.0, 2.0]:
+    if not data is Dictionary or data.get("version") not in [1.0, 2.0, 3.0]:
         return {}
     if data.version == 1:
         data.owned = 0.0
         data.revision = data.get("games")
-    for key in ["games", "wins", "xp", "coins", "revision", "owned"]:
+    if data.version < 3:
+        for key in TASK_KEYS:
+            data[key] = 0.0
+    for key in TASK_KEYS + ["games", "wins", "xp", "coins", "revision", "owned"]:
         var n = data.get(key)
         if not n is float or n < 0 or n > 1000000000 or floor(n) != n:
             return {}
     if data.wins > data.games or data.owned >= 4194304 or data.revision < data.games:
+        return {}
+    if data.day > 99991231 or data.daily_games > data.games or data.daily_wins > mini(data.wins, data.daily_games) or data.claimed >= 64:
         return {}
     return data
 
@@ -66,6 +71,8 @@ func restore() -> void:
             wins = int(data.wins)
             xp = int(data.xp)
             coins = int(data.coins)
+            for key in TASK_KEYS:
+                set(key, int(data[key]))
             last_slot = slot
     blocked = invalid and last_slot < 0
     if invalid:
@@ -78,11 +85,17 @@ func save() -> bool:
     var file := FileAccess.open(path(slot), FileAccess.WRITE)
     if not file:
         return false
-    file.store_string(JSON.stringify({"version":2, "revision":maxi(revision+1, games), "owned":owned, "games":games, "wins":wins, "xp":xp, "coins":coins}))
+    var snapshot := {"version":3, "revision":maxi(revision+1, games), "owned":owned, "games":games, "wins":wins, "xp":xp, "coins":coins}
+    for key in TASK_KEYS:
+        snapshot[key] = get(key)
+    file.store_string(JSON.stringify(snapshot))
     file.close()
     var data := read_slot(slot)
     if data.is_empty() or data.games != games or data.wins != wins or data.xp != xp or data.coins != coins or data.owned != owned or data.revision != maxi(revision+1, games):
         return false
+    for key in TASK_KEYS:
+        if data[key] != get(key):
+            return false
     last_slot = slot
     revision = int(data.revision)
     return true
@@ -96,6 +109,10 @@ func reward(won: bool) -> String:
         gain = 40 + 10 * difficulty() + (50 if finale else 0)
         gold = 20 + 5 * difficulty() + (50 if finale else 0)
         wins += 1
+    refresh_day()
+    daily_games += 1
+    if won:
+        daily_wins += 1
     games += 1
     xp += gain
     coins += gold
@@ -139,3 +156,39 @@ func purchase(slot: int, item: int) -> String:
         return "無法存檔，未扣款"
     warning = ""
     return "已解鎖 %s，可在生涯工坊套用" % Parts.CATALOG[slot][item]
+
+const TASK_KEYS := ["day", "daily_games", "daily_wins", "claimed"]
+const TASKS := ["每日 · 完賽一次", "每日 · 贏得一場", "每日 · 完賽三次",
+    "成就 · 生涯首勝", "成就 · 完成十場", "成就 · 首季冠軍"]
+const TARGET := [1, 1, 3, 1, 10, 7]
+const BONUS := [5, 10, 15, 15, 30, 50]
+var day := 0
+var daily_games := 0
+var daily_wins := 0
+var claimed := 0
+
+func refresh_day(today := int(Time.get_date_string_from_system().replace("-", ""))) -> void:
+    if today > day:
+        day = today
+        daily_games = 0
+        daily_wins = 0
+        claimed &= ~7
+
+func progress(i: int) -> int:
+    return [daily_games, daily_wins, daily_games, wins, games, wins][i]
+
+func ready_to_claim(i: int) -> bool:
+    return i >= 0 and i < TASKS.size() and not (claimed & (1 << i)) and progress(i) >= TARGET[i]
+
+func claim(i: int) -> String:
+    refresh_day()
+    if not ready_to_claim(i):
+        return "已領取或尚未完成"
+    claimed |= 1 << i
+    coins += BONUS[i]
+    if not save():
+        claimed &= ~(1 << i)
+        coins -= BONUS[i]
+        return "無法存檔，獎勵尚未領取"
+    warning = ""
+    return "已領取 %d 金幣" % BONUS[i]

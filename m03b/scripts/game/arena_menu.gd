@@ -148,7 +148,8 @@ func _ready() -> void:
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
     row = _row(settings)
-    shop_button = _button(row, "商店與圖鑑", _shop.bind(true))
+    shop_button = _button(row, "商店與圖鑑", _open_shop)
+    _button(row, "任務與成就", _open_tasks)
     help = _button(row, "操作教學", _guide.bind(true))
     _button(row, "離開遊戲", get_tree().quit)
     box.add_child(shop)
@@ -159,6 +160,9 @@ func _ready() -> void:
         var tab := _button(row, profile.Parts.LABELS[i], _catalog.bind(i))
         tab.toggle_mode = true
         tabs.append(tab)
+    var tasks := _button(row, "任務與成就", _catalog.bind(3))
+    tasks.toggle_mode = true
+    tabs.append(tasks)
     stock.columns = 2
     shop.add_child(stock)
     notice = _label(shop, "", 15, "75ece4")
@@ -264,7 +268,7 @@ func _shop(active: bool) -> void:
 
 func _catalog(slot: int) -> void:
     category = slot
-    for i in 3:
+    for i in tabs.size():
         tabs[i].set_pressed_no_signal(i == slot)
     var count := 0
     for i in 3:
@@ -276,6 +280,9 @@ func _catalog(slot: int) -> void:
     for child in stock.get_children():
         stock.remove_child(child)
         child.queue_free()
+    if slot == 3:
+        _tasks()
+        return
     for j in profile.RANK[slot].size():
         var rank: int = profile.RANK[slot][j]
         var price: int = profile.COST[rank]
@@ -300,3 +307,49 @@ func _buy(slot: int, item: int) -> void:
     _catalog(slot)
     notice.text = message
     tabs[slot].grab_focus()
+
+func _open_tasks() -> void:
+    category = 3
+    _shop(true)
+
+func _tasks() -> void:
+    profile.refresh_day()
+    balance.text = "生涯任務   %08d     金幣 %d" % [profile.day, profile.coins]
+    notice.text = "每日任務於本機午夜重設，請當日領取。成就限領一次。"
+    for i in profile.TASKS.size():
+        var ready := profile.ready_to_claim(i)
+        var status := "已領取" if profile.claimed & (1 << i) else ("領取" if ready else "進行中")
+        var target: int = profile.TARGET[i]
+        var caption := "%s  %d/%d\n%s  ·  %d 金幣" % [profile.TASKS[i],
+            mini(profile.progress(i), target), target, status, profile.BONUS[i]]
+        var b := _button(stock, caption, _claim.bind(i), ready)
+        b.disabled = not ready or profile.blocked
+        b.custom_minimum_size.y = 62
+        b.add_theme_color_override("font_disabled_color", Color("abc3da"))
+        b.add_theme_stylebox_override("disabled", _style("0e2036", "253851"))
+    if profile.blocked:
+        notice.text = profile.warning
+
+func _claim(i: int) -> void:
+    var message := profile.claim(i)
+    _catalog(3)
+    notice.text = message
+    tabs[3].grab_focus()
+
+func _open_shop() -> void:
+    category = 0
+    _shop(true)
+
+var date_check := 0.0
+
+func _process(delta: float) -> void:
+    if not visible or not shop.visible or category != 3:
+        return
+    date_check += delta
+    if date_check >= 1.0:
+        date_check = 0.0
+        var previous := profile.day
+        profile.refresh_day()
+        if previous != profile.day:
+            _catalog(3)
+            tabs[3].grab_focus()
