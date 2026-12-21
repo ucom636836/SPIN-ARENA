@@ -10,6 +10,7 @@ const RULES := [
     "封閉式場地，單局定勝負。沒有加速軌和落袋區。\n讓對手先停轉或倒地。使用自訂零件時，也能以爆裂取勝。"
 ]
 const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
+var cup := false
 var local_duel := false
 var opponents: Array[Button] = []
 var difficulty_label: Label
@@ -100,7 +101,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    5.3", 16, "ffbd80")
+    _label(banner, "競技場    /    5.4", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -108,8 +109,8 @@ func _ready() -> void:
     box.add_child(settings)
     settings.add_theme_constant_override("separation", 6)
     var row := _row(settings)
-    for title in ["玩家 vs CPU", "同機雙人"]:
-        var choice := _button(row, title, _opponent.bind(opponents.size() == 1))
+    for title in ["玩家 vs CPU", "同機雙人", "八人錦標賽"]:
+        var choice := _button(row, title, _opponent.bind(opponents.size() == 1, opponents.size() == 2))
         choice.toggle_mode = true
         opponents.append(choice)
     row = _row(settings)
@@ -156,9 +157,13 @@ func _ready() -> void:
     back = _button(guide, "返回選單", _guide.bind(false), true)
     hide()
 
-func _opponent(duel: bool) -> void:
+func _opponent(duel: bool, tournament := false) -> void:
+    cup = tournament
+    opponents[2].set_pressed_no_signal(cup)
+    modes[1].disabled = cup
+    _mode(0 if cup else mode)
     local_duel = duel
-    opponents[0].set_pressed_no_signal(not duel)
+    opponents[0].set_pressed_no_signal(not duel and not cup)
     opponents[1].set_pressed_no_signal(duel)
     difficulty_label.visible = not duel
     difficulty_row.visible = not duel
@@ -169,9 +174,9 @@ func _field(index: int) -> void:
     for i in fields.size():
         fields[i].set_pressed_no_signal(i == index)
 
-func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0) -> void:
+func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0, tournament := false) -> void:
     _field(index)
-    _opponent(duel)
+    _opponent(duel, tournament)
     _mode(0 if league else 1)
     _level(difficulty)
     resume.visible = continuing
@@ -185,7 +190,7 @@ func open(league: bool, difficulty: int, continuing: bool, duel := false, index 
 
 func _mode(i: int) -> void:
     mode = i
-    rules.text = RULES[i]
+    rules.text = "單人淘汰賽，每輪搶 4 分。連勝三輪奪冠。\n其他場次由電腦模擬，對戰表按 R 繼續。" if cup else RULES[i]
     for j in modes.size():
         modes[j].set_pressed_no_signal(i == j)
 

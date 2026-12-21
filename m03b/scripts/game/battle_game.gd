@@ -81,6 +81,11 @@ var skills := Skills.new()
 var skill_art: Array[Node3D] = []
 var field := 0
 var venue: Venue
+const Tournament := preload("res://scripts/game/tournament.gd")
+var cup: Tournament
+var saved_cpu_type := 0
+var saved_cpu_parts := Vector3i.ZERO
+var saved_custom := false
 var difficulty := 1
 var local_duel := false
 var p2_arrow: MeshInstance3D
@@ -102,6 +107,8 @@ var cpu_type := 0
 
 
 func _busy(top: DiagnosticTop) -> bool:
+    if cup and top == cpu:
+        return true
     if local_duel and top == cpu:
         return p2_charging or locked[1]
     return charging or locked[0]
@@ -318,7 +325,7 @@ func _open_menu(continuing := true) -> void:
     paused_frame = Engine.get_physics_frames()
     battle_ui.hide()
     get_tree().paused = true
-    menu.open(league, difficulty, continuing, local_duel, field)
+    menu.open(league, difficulty, continuing, local_duel, field, cup != null)
 
 
 func _resume_match() -> void:
@@ -330,8 +337,22 @@ func _resume_match() -> void:
 
 
 func _start_match(use_league: bool, level: int) -> void:
-    if menu.resume.visible:
+    if menu.resume.visible or cup:
         seed_value += 1
+    if cup:
+        cup.free()
+        cup = null
+        cpu_type = saved_cpu_type
+        workshops[cpu].preset(cpu_type)
+        workshops[cpu].active = saved_custom
+        workshops[cpu].parts = saved_cpu_parts
+    if menu.cup:
+        saved_cpu_type = cpu_type
+        saved_cpu_parts = workshops[cpu].parts
+        saved_custom = workshops[cpu].active
+        cup = Tournament.new()
+        battle_ui.add_child(cup)
+        cup.begin(seed_value)
     local_duel = menu.local_duel
     first_name = "P1" if local_duel else "你"
     second_name = "P2" if local_duel else "CPU"
@@ -885,6 +906,14 @@ func _new_battle(restart := false) -> void:
         aim_deg = 180.0
         spin_rpm = 1500.0
 
+    if cup:
+        var rival: int = cup.entrants[1]
+        second_name = Tournament.NAMES[rival]
+        cpu_type = Tournament.TYPES[rival]
+        workshops[cpu].preset(cpu_type)
+        cpu_aim_deg *= Tournament.AIM[rival]
+        cpu_speed = clampf(cpu_speed * Tournament.POWER[rival], SPEED_MIN, SPEED_MAX)
+        cpu_rpm = clampf(cpu_rpm + Tournament.RPM[rival], RPM_MIN, RPM_MAX)
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
     for top in [player, cpu]:
@@ -893,7 +922,7 @@ func _new_battle(restart := false) -> void:
             _assemble(top, w.parts)
         else:
             var index := player_type if top == player else cpu_type
-            if index != 0:
+            if index != 0 or top == cpu:
                 _apply_type(top, index)
             else:
                 top.arena_floor_friction *= Venue.GRIP[field]
@@ -1122,7 +1151,7 @@ func _end_battle() -> void:
     if league:
         circuit.settle(judge.winner, judge.reason)
         if circuit.complete():
-            text = "你贏得比賽" if judge.winner == 1 else "CPU 贏得比賽"
+            text = "你贏得比賽" if judge.winner == 1 else second_name + " 贏得比賽"
         print("League round %d score %s rails %s" % [circuit.round_no, circuit.score, circuit.triggers])
     if local_duel and judge.winner != 0:
         text = "P%d %s" % [judge.winner, "贏得比賽" if league and circuit.complete() else "贏得本局"]
@@ -1146,7 +1175,7 @@ func _end_battle() -> void:
         cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
     if league:
         d.append("%s %d 比 %d %s　本局 +%d　R %s" % [first_name, circuit.score.x, circuit.score.y, second_name,
-            circuit.awarded, "新比賽" if circuit.complete() else "下一局"])
+            circuit.awarded, ("對戰表" if cup else "新比賽") if circuit.complete() else "下一局"])
     else:
         d.append("按 R 開始下一場")
     result_detail.text = "\n".join(d)
@@ -1226,7 +1255,7 @@ func _process(delta: float) -> void:
             _result_wait = -1
             _shot("result")
             _next_autoplay()
-    if phase == Phase.AIM and not autoplay:
+    if phase == Phase.AIM and not autoplay and not (cup and cup.visible):
         if not locked[0]:
             aim_deg = _turn(aim_deg, delta, KEY_A, KEY_D, not local_duel)
         if local_duel and not locked[1]:
@@ -1290,6 +1319,24 @@ func _unhandled_input(event: InputEvent) -> void:
         else:
             get_tree().quit(0)
         return
+    if cup:
+        if cup.visible:
+            if event.pressed and key == KEY_R:
+                if cup.champion >= 0:
+                    _open_menu(false)
+                else:
+                    cup.hide()
+            return
+        if key == KEY_N or (key == KEY_R and phase != Phase.RESULT):
+            return
+        if key == KEY_R and event.pressed and circuit.complete():
+            cup.settle(circuit.score)
+            if cup.champion < 0:
+                seed_value += 1
+                _new_battle(true)
+            elif audio:
+                audio.cue("champion")
+            return
     if event.pressed and not autoplay and phase != Phase.RESULT:
         if key == KEY_Z or (local_duel and key == KEY_O):
             skills.toggle(0 if key == KEY_Z else 1)
@@ -1401,8 +1448,8 @@ func _update_hud() -> void:
     if venue:
         lines.append("%s場   摩擦 ×%.1f    C %s鏡頭" % [Venue.NAMES[field], Venue.GRIP[field], "跟隨" if venue.tracking else "固定"])
     if league:
-        lines.append("搶 4 分　第 %d 局　%s %d 比 %d %s　N 新比賽" % [
-            circuit.round_no, first_name, circuit.score.x, circuit.score.y, second_name])
+        lines.append("搶 4 分　第 %d 局　%s %d 比 %d %s　%s" % [
+            circuit.round_no, first_name, circuit.score.x, circuit.score.y, second_name, Tournament.STAGES[mini(2, cup.stage)] if cup else "N 新比賽"])
     match phase:
         Phase.AIM:
             if local_duel:
@@ -1420,7 +1467,7 @@ func _update_hud() -> void:
                 t = judge.end_time   # the tops keep moving; the battle does not
             lines.append("時間 %.1f / %.0f 秒    碰撞 %d 次" % [minf(t, 30.0), test.battle_time_limit_s, hits])
             if league and phase == Phase.BATTLE:
-                lines.append("R 重打本局　加速軌　%s %s　%s %s" % [first_name,
+                lines.append(("" if cup else "R 重打本局　") + "加速軌　%s %s　%s %s" % [first_name,
                     "衝刺中" if t <= circuit.boosted[0] else "—", second_name,
                     "衝刺中" if t <= circuit.boosted[1] else "—"])
             if burst.enabled:
