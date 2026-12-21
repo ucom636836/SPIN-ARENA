@@ -71,6 +71,7 @@ func _ready() -> void:
     shade.color = Color("050c1ce8")
     add_child(shade)
     shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    shade.add_child(preload("res://scripts/game/menu_orbit.gd").new())
     var scroll := ScrollContainer.new()
     shade.add_child(scroll)
     scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -86,12 +87,21 @@ func _ready() -> void:
     skin.content_margin_top = 16
     skin.content_margin_bottom = 16
     panel.add_theme_stylebox_override("panel", skin)
+    skin.shadow_color = Color("020813aa")
+    skin.shadow_size = 16
+    skin.border_width_top = 3
     center.add_child(panel)
     var box := VBoxContainer.new()
     box.custom_minimum_size.x = 560
     box.add_theme_constant_override("separation", 10)
     panel.add_child(box)
-    _label(box, "SPIN   ARENA", 32, "55ece5")
+    var banner := _row(box)
+    var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
+    brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    _label(banner, "競技場    /    5.0", 16, "ffbd80")
+    var intro := create_tween()
+    brand.modulate.a = 0.0
+    intro.tween_property(brand, "modulate:a", 1.0, 0.42)
     settings = VBoxContainer.new()
     box.add_child(settings)
     settings.add_theme_constant_override("separation", 9)

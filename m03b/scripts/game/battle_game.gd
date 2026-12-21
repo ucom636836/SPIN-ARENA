@@ -386,6 +386,8 @@ func _build_world() -> void:
     camera.position = Vector3(0.0, 0.30, 0.26)
     camera.look_at(Vector3(0.0, 0.0, 0.0))
     camera.current = true
+    if not _benchmark and (not autoplay or not shots_dir.is_empty()):
+        add_child(preload("res://scripts/game/stadium.gd").new())
 
     # Bodies PhysicsStateReset expects. The arena case turns the engine
     # floor, wall and edge off: the arena is the analytic profile.
@@ -439,12 +441,22 @@ func _build_world() -> void:
     add_child(ui)
     hud = Label.new()
     hud.position = Vector2(16, 12)
+    var hud_style := StyleBoxFlat.new()
+    hud_style.bg_color = Color("071526da")
+    hud_style.border_color = Color("5ce9e5")
+    hud_style.border_width_left = 4
+    hud_style.set_content_margin_all(9)
+    hud_style.set_corner_radius_all(6)
+    hud.add_theme_stylebox_override("normal", hud_style)
+    hud.add_theme_color_override("font_color", Color("e4f6ff"))
     hud.add_theme_font_size_override("font_size", 18)
     ui.add_child(hud)
     # Result: a dark panel at the top centre, shown only after a battle.
     result_panel = PanelContainer.new()
     var rbg := StyleBoxFlat.new()
-    rbg.bg_color = Color(0.0, 0.0, 0.0, 0.7)
+    rbg.bg_color = Color("09182df4")
+    rbg.border_color = Color("5ce9e5")
+    rbg.border_width_top = 4
     rbg.set_content_margin_all(16)
     rbg.set_corner_radius_all(8)
     result_panel.add_theme_stylebox_override("panel", rbg)
@@ -480,7 +492,9 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
         color: Color, right: bool) -> void:
     var panel := PanelContainer.new()
     var bg := StyleBoxFlat.new()
-    bg.bg_color = Color(0.0, 0.0, 0.0, 0.45)
+    bg.bg_color = Color("09182ded")
+    bg.border_width_top = 3
+    bg.border_color = color
     bg.set_content_margin_all(10)
     bg.set_corner_radius_all(6)
     panel.add_theme_stylebox_override("panel", bg)
@@ -762,7 +776,7 @@ func _build_arena_mesh() -> void:
     mesh_node.name = "ArenaMesh"
     mesh_node.mesh = st.commit()
     var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color(0.55, 0.57, 0.62)
+    mat.albedo_color = Color("818fa9")
     mat.roughness = 0.6
     mat.cull_mode = BaseMaterial3D.CULL_DISABLED
     mesh_node.material_override = mat
@@ -1087,6 +1101,11 @@ func _end_battle() -> void:
     var why := {"dash": "衝刺落袋", "pocket": "落袋", "out": "出界", "both_exit": "同時離場",
         "burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
+    var accent := Color("ffcd79")
+    if judge.winner != 0:
+        accent = Color("64dfff") if judge.winner == 1 else Color("ff9775")
+    result_label.add_theme_color_override("font_color", accent)
+    result_panel.get_theme_stylebox("panel").border_color = accent
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
     var d: PackedStringArray = []
     d.append("時間 %.2f 秒    碰撞 %d 次    最大撞擊 %.2f m/s" % [judge.end_time, hits, _max_hit_dv])
