@@ -69,6 +69,10 @@ const CPU_RPM_MAX := 2200.0
 # clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
 const Workshop := preload("res://scripts/game/workshop.gd")
 var workshops := {}
+const Studio := preload("res://scripts/game/studio.gd")
+var studio: Studio
+var battle_ui: CanvasLayer
+var studio_layer: CanvasLayer
 const TOP_IDS := ["standard", "low", "high", "stamina"]
 const TOP_NAMES := ["平衡型", "防禦型", "攻擊型", "耐久型"]
 const TRAITS := ["標準盤", "低配重", "高配重", "低風阻"]
@@ -341,7 +345,11 @@ func _build_world() -> void:
     aim_arrow.material_override = arrow_mat
     add_child(aim_arrow)
 
+    studio_layer = CanvasLayer.new()
+    studio_layer.layer = 10
+    add_child(studio_layer)
     var ui := CanvasLayer.new()
+    battle_ui = ui
     add_child(ui)
     hud = Label.new()
     hud.position = Vector2(16, 12)
@@ -425,6 +433,11 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
     var workshop := Workshop.new(top, box, _choose_part.bind(top))
     workshops[top] = workshop
     workshop.preset(0)
+    var open := Button.new()
+    open.text = "3D 組裝工坊   " + ("[G]" if right else "[F]")
+    open.focus_mode = Control.FOCUS_NONE
+    open.pressed.connect(_open_studio.bind(top))
+    workshop.panel.add_child(open)
     var bars := {}
     for key in ["rpm", "tilt"]:
         var bar := ProgressBar.new()
@@ -898,8 +911,8 @@ func _shot(tag: String) -> void:
 # ========================================
 
 func _process(delta: float) -> void:
-    if Input.is_key_pressed(KEY_ESCAPE):
-        get_tree().quit(0)
+    if studio != null:
+        return
     if autoplay and phase == Phase.AIM and _aim_wait > 0.0:
         _aim_wait -= delta
         if _aim_wait <= 0.0:
@@ -938,10 +951,41 @@ func _process(delta: float) -> void:
     _update_gauges()
 
 
+func _open_studio(top: DiagnosticTop) -> void:
+    if studio != null or charging or autoplay or phase != Phase.AIM:
+        return
+    studio = Studio.new()
+    studio.cpu = top == cpu
+    if studio.cpu:
+        studio.save_path = "user://spin_cpu.cfg"
+    studio.initial = workshops[top].parts
+    studio.closed.connect(_close_studio.bind(top), CONNECT_ONE_SHOT)
+    battle_ui.hide()
+    studio_layer.add_child(studio)
+
+
+func _close_studio(apply: bool, parts: Vector3i, top: DiagnosticTop) -> void:
+    if apply:
+        _assemble(top, parts)
+    studio = null
+    battle_ui.show()
+    _update_gauges()
+
+
 func _unhandled_input(event: InputEvent) -> void:
     if not (event is InputEventKey) or event.echo:
         return
     var key: int = event.keycode
+    if studio != null:
+        if event.pressed and key == KEY_ESCAPE:
+            studio._finish(false)
+        return
+    if event.pressed and key == KEY_ESCAPE:
+        get_tree().quit(0)
+        return
+    if event.pressed and key in [KEY_F, KEY_G]:
+        _open_studio(player if key == KEY_F else cpu)
+        return
     if event.pressed and key == KEY_R:
         seed_value += 1
         _new_battle()
