@@ -1,0 +1,116 @@
+extends Node
+
+# Generate mono PCM once per scene. No files, global RNG or bus changes.
+const RATE := 22050
+const CUES := {
+    "launch": [0.24, 1040, 115, 0.45],
+    "hit": [0.13, 920, 710, 0.38],
+    "rail": [0.29, 210, 1590, 0.12],
+    "burst": [0.39, 1250, 90, 0.72],
+    "out": [0.32, 720, 100, 0.15],
+    "pocket": [0.22, 310, 65, 0.08],
+    "dash": [0.35, 1450, 220, 0.31],
+    "win": [0.42, 523, 784, 0.0],
+    "loss": [0.42, 392, 262, 0.0],
+    "draw": [0.36, 330, 330, 0.0],
+    "champion": [0.69, 523, 1046, 0.0],
+    "charge": [0.2, 160, 160, 0.0],
+    "spin": [0.2, 95, 95, 0.0],
+}
+var clips := {}
+var voices: Array[AudioStreamPlayer] = []
+var loop: AudioStreamPlayer
+var muted := false
+var cursor := 0
+var last_hit := -1.0
+
+func _ready() -> void:
+    for key in CUES:
+        clips[key] = _synthesize(key)
+    for i in 7:
+        var voice := AudioStreamPlayer.new()
+        add_child(voice)
+        voices.append(voice)
+    loop = voices.pop_back()
+
+func _synthesize(key: String) -> AudioStreamWAV:
+    var spec: Array = CUES[key]
+    var count := int(RATE * float(spec[0]))
+    var repeating := key in ["charge", "spin"]
+    var melody := key in ["win", "loss", "draw", "champion"]
+    var rng := RandomNumberGenerator.new()
+    rng.seed = 46
+    var pcm := PackedByteArray()
+    pcm.resize(count * 2)
+    var phase := 0.0
+    for i in count:
+        var u := float(i) / count
+        var progress := u
+        var envelope := minf(1, i / 65.0) * pow(1 - u, 2)
+        if repeating:
+            envelope = 0.8 + 0.2 * sin(TAU * u)
+        elif melody:
+            var notes := 3 if key == "champion" else 2
+            progress = floorf(u * notes) / (notes - 1)
+            envelope = pow(sin(PI * fmod(u * notes, 1.0)), 0.6)
+        var hz := lerpf(spec[1], spec[2], progress)
+        var tone := 0.7 * sin(phase) + 0.3 * sin(phase * (2.0 if repeating else 2.71))
+        var sample := lerpf(tone, rng.randf_range(-1, 1), spec[3])
+        pcm.encode_s16(i * 2, roundi(sample * envelope * 30000))
+        phase += TAU * hz / RATE
+    var wav := AudioStreamWAV.new()
+    wav.format = AudioStreamWAV.FORMAT_16_BITS
+    wav.mix_rate = RATE
+    wav.data = pcm
+    if repeating:
+        wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+        wav.loop_end = count
+    return wav
+
+func clear() -> void:
+    loop.stop()
+    for voice in voices:
+        voice.stop()
+    last_hit = -1.0
+    cursor = 0
+
+func toggle() -> void:
+    muted = not muted
+    clear()
+
+func cue(key: String, gain := -14.0, pitch := 1.0) -> void:
+    if muted:
+        return
+    var voice := voices[cursor]
+    cursor = (cursor + 1) % voices.size()
+    voice.stream = clips[key]
+    voice.volume_db = gain
+    voice.pitch_scale = pitch
+    voice.play()
+
+func sustain(key: String, pitch: float) -> void:
+    if muted or key == "":
+        loop.stop()
+        return
+    loop.pitch_scale = clampf(pitch, 0.45, 2.5)
+    if loop.stream != clips[key] or not loop.playing:
+        loop.stream = clips[key]
+        loop.volume_db = -29 if key == "spin" else -23
+        loop.play()
+
+func hit(t: float, strength: float) -> void:
+    if t - last_hit >= 0.045:
+        last_hit = t
+        var weight := clampf(strength / 2.0, 0, 1)
+        cue("hit", lerpf(-23, -10, weight), lerpf(1.25, 0.74, weight))
+
+func finish(reason: String, winner: int, complete: bool) -> void:
+    loop.stop()
+    if reason in ["burst", "out", "pocket", "dash"]:
+        cue(reason)
+    elif reason in ["both_exit", "both_burst"]:
+        cue("out" if reason == "both_exit" else "burst")
+    if winner == 1:
+        cue("champion" if complete else "win")
+    else:
+        cue("loss" if winner == 2 else "draw")

@@ -167,6 +167,8 @@ var launch_frame: int = -1
 var hold_steps: int = 0
 var pending_launch: bool = false
 const Circuit := preload("res://scripts/game/circuit.gd")
+const BattleAudio := preload("res://scripts/game/battle_audio.gd")
+var audio: BattleAudio
 var circuit := Circuit.new()
 var league := true
 var departures: Array[Tween] = []
@@ -228,6 +230,10 @@ func _ready() -> void:
     autoplay = args.has("autoplay")
     league = not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
+    if not autoplay and not _benchmark:
+        audio = BattleAudio.new()
+        audio.muted = args.has("mute")
+        add_child(audio)
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -709,6 +715,8 @@ func _new_battle(restart := false) -> void:
     for tween in departures:
         tween.kill()
     departures.clear()
+    if audio:
+        audio.clear()
     circuit.begin(restart)
     for model in debris:
         model.free()
@@ -819,6 +827,9 @@ func _launch() -> void:
     hold_steps = 0
     pending_launch = true
     phase = Phase.BATTLE
+    if audio:
+        audio.loop.stop()
+        audio.cue("launch")
 
 
 func _physics_process(delta: float) -> void:
@@ -852,6 +863,8 @@ func _physics_process(delta: float) -> void:
     _was_touching = touching
     var previous_contact := _in_hit
     _track_hits()
+    if audio and _in_hit and not previous_contact:
+        audio.hit(t, _last_hit_dv)
     if league and _in_hit and not previous_contact:
         circuit.impact(t)
     for top in [player, cpu]:
@@ -884,8 +897,11 @@ func _physics_process(delta: float) -> void:
             judge.winner = 0 if absf(gap) < 0.01 else (1 if gap > 0 else 2)
         _end_battle()
     elif league:
-        circuit.rail(player, 0, t)
-        circuit.rail(cpu, 1, t)
+        for i in 2:
+            var previous: int = circuit.triggers[i]
+            circuit.rail(player if i == 0 else cpu, i, t)
+            if audio and circuit.triggers[i] != previous:
+                audio.cue("rail", -16.0, 1.0 if i == 0 else 0.83)
 
 
 func _check_exits(step: int, t: float) -> bool:
@@ -958,6 +974,8 @@ func _end_battle() -> void:
         if circuit.complete():
             text = "你贏得比賽" if judge.winner == 1 else "CPU 贏得比賽"
         print("League round %d score %s rails %s" % [circuit.round_no, circuit.score, circuit.triggers])
+    if audio:
+        audio.finish(judge.reason, judge.winner, league and circuit.complete())
     var why := {"dash": "衝刺落袋", "pocket": "落袋", "out": "出界", "both_exit": "同時離場",
         "burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
@@ -1022,6 +1040,13 @@ func _shot(tag: String) -> void:
 func _process(delta: float) -> void:
     if studio != null:
         return
+    if audio:
+        if phase == Phase.AIM and charging:
+            audio.sustain("charge", 0.7 + charge * 1.7)
+        elif phase == Phase.BATTLE and not pending_launch:
+            audio.sustain("spin", maxf(player.current_rpm(), cpu.current_rpm()) / 1400.0)
+        elif audio.loop.playing:
+            audio.loop.stop()
     if autoplay and phase == Phase.AIM and _aim_wait > 0.0:
         _aim_wait -= delta
         if _aim_wait <= 0.0:
@@ -1092,6 +1117,9 @@ func _unhandled_input(event: InputEvent) -> void:
     if event.pressed and key == KEY_ESCAPE:
         get_tree().quit(0)
         return
+    if event.pressed and key == KEY_M and audio:
+        audio.toggle()
+        return
     if event.pressed and key in [KEY_F, KEY_G]:
         _open_studio(player if key == KEY_F else cpu)
         return
@@ -1138,7 +1166,10 @@ func _update_arrow() -> void:
 
 func _update_hud() -> void:
     var lines: PackedStringArray = []
-    lines.append("SPIN ARENA    種子 %d" % seed_value)
+    var sound_status := ""
+    if audio:
+        sound_status = "    M 音效 " + ("關" if audio.muted else "開")
+    lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)
     if league:
         lines.append("搶 4 分　第 %d 局　你 %d 比 %d CPU　N 新比賽" % [
             circuit.round_no, circuit.score.x, circuit.score.y])
