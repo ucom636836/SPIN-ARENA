@@ -5,9 +5,24 @@ func _initialize():
 
 func run():
     var game = load("res://scenes/game/battle.tscn").instantiate()
+    root.size = Vector2i(960, 540)
     root.add_child(game)
     await process_frame
+    await process_frame
+    await process_frame
     assert(game.player.mass_model == "uniform")
+    var picker = game._gauges[game.player].picker
+    var other = game._gauges[game.cpu].picker
+    assert(picker.visible and picker.get_child_count() == 4)
+    assert(picker.get_global_rect().end.x < other.global_position.x)
+    assert(other.get_global_rect().end.y <= 540 and other.get_global_rect().end.x <= 960)
+    for i in [1, 2, 3, 0]:
+        picker.get_child(i).pressed.emit()
+        assert(game.player_type == i and game.cpu_type == 0)
+        for j in 4:
+            assert(game.player.get_node("Patterns").get_child(j).visible == (i == j))
+            assert(picker.get_child(j).button_pressed == (i == j))
+        assert(game.player.air_drag_coefficient == game.test.air_drag_coefficient * (0.75 if i == 3 else 1.0))
     press(game, KEY_Q)
     press(game, KEY_E)
     press(game, KEY_E)
@@ -16,6 +31,9 @@ func run():
     assert(game.cpu.inertia_valid and game.player.inertia_valid)
     press(game, KEY_SPACE)
     press(game, KEY_Q)
+    picker.get_child(3).pressed.emit()
+    game._update_gauges()
+    assert(not picker.visible)
     assert(game.player_type == 1)
     press(game, KEY_SPACE, false)
     press(game, KEY_E)
@@ -26,6 +44,11 @@ func run():
     assert(is_equal_approx(game.cpu.center_of_mass.y, 0.02058))
     press(game, KEY_E)
     assert(game.cpu.mass_model == "uniform")
+    assert(game.cpu_type == 3)
+    press(game, KEY_R)
+    assert(game.cpu.air_drag_coefficient < game.test.air_drag_coefficient)
+    press(game, KEY_E)
+    assert(game.cpu_type == 0 and game.cpu.air_drag_coefficient == game.test.air_drag_coefficient)
     print("INPUT PASS")
     quit()
 

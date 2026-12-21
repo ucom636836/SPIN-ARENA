@@ -1,4 +1,4 @@
-"""Compare all nine M4.0 pairings in an imported Jolt build with SpinNative."""
+"""Compare all sixteen M4.0 pairings in an imported Jolt build with SpinNative."""
 import argparse
 import itertools
 import subprocess
@@ -8,7 +8,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--godot", default="godot")
 parser.add_argument("--project", type=Path, default=Path(__file__).resolve().parents[2])
 args = parser.parse_args()
-heights = {"standard": "18.00", "low": "14.18", "high": "20.58"}
+heights = {"standard": "18.00", "low": "14.18", "high": "20.58", "stamina": "18.00"}
 
 
 def run(player, cpu, native):

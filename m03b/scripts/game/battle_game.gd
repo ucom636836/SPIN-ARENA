@@ -14,7 +14,7 @@ extends Node3D
 # Any phase: R new battle (next CPU seed), Esc quit.
 #
 # Command line (after "--"):
-#   player_top=standard|low|high    cpu_top=standard|low|high
+#   player_top=standard|low|high|stamina    cpu_top=standard|low|high|stamina
 #   seed=<n>       CPU seed of the first battle (default 1)
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
@@ -65,17 +65,33 @@ const CPU_SPEED_MAX := 1.2
 const CPU_RPM_MIN := 1400.0
 const CPU_RPM_MAX := 2200.0
 
-# Both variants use the existing 50 g parts model. The weight disc
+# Both weighted variants use the existing 50 g parts model. The weight disc
 # clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
-const TOP_IDS := ["standard", "low", "high"]
-const TOP_NAMES := ["標準", "低重心", "高重心"]
+const TOP_IDS := ["standard", "low", "high", "stamina"]
+const TOP_NAMES := ["平衡型", "防禦型", "攻擊型", "耐久型"]
+const TRAITS := ["標準盤", "低配重", "高配重", "低風阻"]
 const WEIGHT_CENTRES := [0.0, 0.010, 0.026]
 var player_type := 0
 var cpu_type := 0
 
 
+func _select_type(top: DiagnosticTop, index: int) -> void:
+    if phase != Phase.AIM or charging or autoplay:
+        return
+    if top == player:
+        player_type = index
+    else:
+        cpu_type = index
+    _apply_type(top, index)
+    _update_gauges()
+
+
 func _apply_type(top: DiagnosticTop, index: int) -> void:
-    if index == 0:
+    var patterns := top.get_node("Patterns")
+    for i in TOP_IDS.size():
+        patterns.get_child(i).visible = i == index
+    top.air_drag_coefficient = test.air_drag_coefficient * (0.75 if index == 3 else 1.0)
+    if index == 0 or index == 3:
         top.configure_mass(test.mass_model, test.com_height_m)
     else:
         top.configure_mass("parts", DiagnosticTop.parts_com_y(WEIGHT_CENTRES[index]))
@@ -166,7 +182,7 @@ func _ready() -> void:
     player_type = TOP_IDS.find(args.get("player_top", "standard"))
     cpu_type = TOP_IDS.find(args.get("cpu_top", "standard"))
     if player_type < 0 or cpu_type < 0:
-        push_error("player_top and cpu_top must be standard, low or high")
+        push_error("player_top and cpu_top must be standard, low, high or stamina")
         set_process(false)
         set_physics_process(false)
         set_process_unhandled_input(false)
@@ -346,6 +362,27 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
     var text := Label.new()
     text.add_theme_font_size_override("font_size", 16)
     box.add_child(text)
+    var picker := HBoxContainer.new()
+    box.add_child(picker)
+    for i in TOP_IDS.size():
+        var button := Button.new()
+        button.text = TOP_NAMES[i].left(2)
+        button.focus_mode = Control.FOCUS_NONE  # Space always charges
+        button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        button.custom_minimum_size.y = 38
+        button.toggle_mode = true
+        button.pressed.connect(_select_type.bind(top, i))
+        for state in ["normal", "hover", "pressed", "hover_pressed"]:
+            var style := StyleBoxFlat.new()
+            style.set_corner_radius_all(6)
+            style.bg_color = Color("182337")
+            if state == "hover":
+                style.bg_color = Color("334564")
+            elif state.ends_with("pressed"):
+                style.bg_color = color.lightened(0.25)
+                button.add_theme_color_override("font_" + state + "_color", Color("091328"))
+            button.add_theme_stylebox_override(state, style)
+        picker.add_child(button)
     var bars := {}
     for key in ["rpm", "tilt"]:
         var bar := ProgressBar.new()
@@ -364,13 +401,27 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
     panel.set_anchors_and_offsets_preset(
         Control.PRESET_BOTTOM_RIGHT if right else Control.PRESET_BOTTOM_LEFT,
         Control.PRESET_MODE_MINSIZE, 16)
-    _gauges[top] = {"title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
+    panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+    if right:
+        panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+    _gauges[top] = {"picker": picker, "title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
 
 
 func _update_gauges() -> void:
     for top in _gauges:
         var g: Dictionary = _gauges[top]
-        g.title.text = ("你 · " + TOP_NAMES[player_type]) if top == player else ("CPU · " + TOP_NAMES[cpu_type])
+        var index := player_type if top == player else cpu_type
+        g.title.text = ("你 · " if top == player else "CPU · ") + TOP_NAMES[index]
+        var picking := phase == Phase.AIM and not autoplay and not charging
+        g.picker.visible = picking
+        g.rpm.visible = not picking
+        g.tilt.visible = not picking
+        if picking:
+            g.text.text = "%s · %.2f mm · [%s] 切換" % [
+                TRAITS[index], top.center_of_mass.y * 1000.0, "Q" if top == player else "E"]
+            for i in TOP_IDS.size():
+                g.picker.get_child(i).set_pressed_no_signal(index == i)
+            continue
         var rpm: float = top.current_rpm()
         var tilt: float = top.current_tilt_deg()
         g.rpm.value = rpm
@@ -481,15 +532,40 @@ func _paint_top(top: DiagnosticTop, color: Color) -> void:
             mat.metallic = 0.4
             mat.roughness = 0.35
             child.material_override = mat
-    var stripe := MeshInstance3D.new()
-    var stripe_mesh := BoxMesh.new()
-    stripe_mesh.size = Vector3(DiagnosticTop.RADIUS * 1.8, 0.0008, 0.005)
-    stripe.mesh = stripe_mesh
-    stripe.position.y = DiagnosticTop.BODY_Y + DiagnosticTop.HEIGHT * 0.5 + 0.0004
-    var smat := StandardMaterial3D.new()
-    smat.albedo_color = Color(0.95, 0.95, 0.95)
-    stripe.material_override = smat
-    top.add_child(stripe)
+    # Decorative meshes only. Each pattern sits on its own upper surface.
+    var patterns := Node3D.new()
+    patterns.name = "Patterns"
+    top.add_child(patterns)
+    for i in TOP_IDS.size():
+        var face := Node3D.new()
+        patterns.add_child(face)
+        face.visible = i == 0
+        face.position.y = DiagnosticTop.BODY_Y + DiagnosticTop.HEIGHT * 0.5
+        if i == 2:
+            face.position.y = WEIGHT_CENTRES[i] + DiagnosticTop.WEIGHT_HEIGHT * 0.5
+        var ink := StandardMaterial3D.new()
+        ink.albedo_color = [Color.WHITE, Color("78ffdf"), Color("16213c"), Color("ffea79")][i]
+        if i == 1 or i == 3:
+            for radius in ([0.010, 0.019] if i == 1 else [0.016]):
+                var ring := TorusMesh.new()
+                ring.inner_radius = radius - 0.0013
+                ring.outer_radius = radius + 0.0013
+                var band := MeshInstance3D.new()
+                band.mesh = ring
+                band.material_override = ink
+                face.add_child(band)
+        # The endurance ring has four short radial ticks.
+        var count: int = [1, 1, 3, 4][i]
+        for j in count:
+            var mark := MeshInstance3D.new()
+            var bar := BoxMesh.new()
+            bar.size = Vector3([0.044, 0.009, 0.016, 0.006][i], 0.0008, 0.004)
+            mark.mesh = bar
+            mark.material_override = ink
+            mark.rotation.y = TAU * j / count
+            mark.position = mark.basis.x * [0.0, 0.014, 0.009, 0.006][i]
+            mark.position.y = 0.0004
+            face.add_child(mark)
 
 
 # The arena's visible surface: its profile (floor, fillet, wall) turned
@@ -815,11 +891,9 @@ func _unhandled_input(event: InputEvent) -> void:
     if phase != Phase.AIM or autoplay:
         return
     if event.pressed and not charging and key == KEY_Q:
-        player_type = (player_type + 1) % TOP_IDS.size()
-        _apply_type(player, player_type)
+        _select_type(player, (player_type + 1) % TOP_IDS.size())
     elif event.pressed and not charging and key == KEY_E:
-        cpu_type = (cpu_type + 1) % TOP_IDS.size()
-        _apply_type(cpu, cpu_type)
+        _select_type(cpu, (cpu_type + 1) % TOP_IDS.size())
     elif event.pressed and (key == KEY_UP or key == KEY_W):
         spin_rpm = minf(RPM_MAX, spin_rpm + RPM_STEP)
     elif event.pressed and (key == KEY_DOWN or key == KEY_S):
@@ -849,11 +923,6 @@ func _update_arrow() -> void:
 func _update_hud() -> void:
     var lines: PackedStringArray = []
     lines.append("SPIN ARENA    種子 %d" % seed_value)
-    if phase == Phase.AIM:
-        var keys := not charging and not autoplay
-        lines.append("%s玩家 %s  ·  %s電腦 %s" % [
-            "[Q] " if keys else "", TOP_NAMES[player_type],
-            "[E] " if keys else "", TOP_NAMES[cpu_type]])
     match phase:
         Phase.AIM:
             lines.append("方向 %.0f°（←/→）  轉速 %.0f RPM（↑/↓）" % [aim_deg, spin_rpm])
