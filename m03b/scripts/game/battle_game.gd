@@ -75,6 +75,9 @@ const Studio := preload("res://scripts/game/studio.gd")
 var studio: Studio
 const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
 var menu: ArenaMenu
+const Venue := preload("res://scripts/game/venue.gd")
+var field := 0
+var venue: Venue
 var difficulty := 1
 var local_duel := false
 var p2_arrow: MeshInstance3D
@@ -120,6 +123,7 @@ func _assemble(top: DiagnosticTop, selection: Vector3i) -> void:
         cpu_type = role
     top.air_drag_coefficient = test.air_drag_coefficient
     workshops[top].apply(top, selection)
+    top.arena_floor_friction *= Venue.GRIP[field]
 
 
 func _select_type(top: DiagnosticTop, index: int) -> void:
@@ -135,7 +139,7 @@ func _select_type(top: DiagnosticTop, index: int) -> void:
 
 func _apply_type(top: DiagnosticTop, index: int) -> void:
     workshops[top].preset(index)
-    top.arena_floor_friction = PhysicsStateReset.effective_friction(test)
+    top.arena_floor_friction = PhysicsStateReset.effective_friction(test) * Venue.GRIP[field]
     var patterns := top.get_node("Patterns")
     patterns.show()
     for i in TOP_IDS.size():
@@ -311,7 +315,7 @@ func _open_menu(continuing := true) -> void:
     paused_frame = Engine.get_physics_frames()
     battle_ui.hide()
     get_tree().paused = true
-    menu.open(league, difficulty, continuing, local_duel)
+    menu.open(league, difficulty, continuing, local_duel, field)
 
 
 func _resume_match() -> void:
@@ -330,6 +334,7 @@ func _start_match(use_league: bool, level: int) -> void:
     second_name = "P2" if local_duel else "CPU"
     aim_deg = 180.0
     spin_rpm = 1500.0
+    field = menu.field
     league = use_league
     difficulty = level
     _resume_match()
@@ -388,6 +393,10 @@ func _build_world() -> void:
     camera.position = Vector3(0.0, 0.30, 0.26)
     camera.look_at(Vector3(0.0, 0.0, 0.0))
     camera.current = true
+    if fx:
+        venue = Venue.new()
+        add_child(venue)
+        venue.setup(camera)
     if not _benchmark and (not autoplay or not shots_dir.is_empty()):
         add_child(preload("res://scripts/game/stadium.gd").new())
 
@@ -778,7 +787,7 @@ func _build_arena_mesh() -> void:
     mesh_node.name = "ArenaMesh"
     mesh_node.mesh = st.commit()
     var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color("818fa9")
+    mat.albedo_color = Color(Venue.FLOOR[field])
     mat.roughness = 0.6
     mat.cull_mode = BaseMaterial3D.CULL_DISABLED
     mesh_node.material_override = mat
@@ -824,6 +833,8 @@ func _new_battle(restart := false) -> void:
         test.arena_radius_m = 0.25  # Keep the analytic wall beyond the exit line.
     arena = ArenaProfile.from_test(test)
     _build_arena_mesh()
+    if venue:
+        venue.reset(field)
 
     # The CPU's launch for this seed: aimed roughly at the player's side.
     var cpu_pick: PackedFloat64Array = _random_launch()
@@ -872,6 +883,8 @@ func _new_battle(restart := false) -> void:
             var index := player_type if top == player else cpu_type
             if index != 0:
                 _apply_type(top, index)
+            else:
+                top.arena_floor_friction *= Venue.GRIP[field]
     edge_body.visible = false
     wall_body.visible = false
     player.hold(_start_xform(Vector2(START_RADIUS, 0.0), LAUNCH_TILT_DEG))
@@ -974,6 +987,7 @@ func _physics_process(delta: float) -> void:
     var previous_contact := _in_hit
     _track_hits()
     if fx and _in_hit and not previous_contact:
+        venue.flash = 1.0
         fx.impact(_hit_ring.node.position, _last_hit_dv, t)
     if audio and _in_hit and not previous_contact:
         audio.hit(t, _last_hit_dv)
@@ -1210,6 +1224,7 @@ func _process(delta: float) -> void:
             charge = 0.5 - 0.5 * cos(TAU * charge_t / CHARGE_PERIOD_S)
     if fx:
         fx.advance(delta)
+        venue.update_view(delta, player.global_position, cpu.global_position, phase == Phase.BATTLE)
     _update_rings(delta * fx.speed if fx else delta)
     _last_hit_age += delta
     _update_arrow()
@@ -1259,6 +1274,12 @@ func _unhandled_input(event: InputEvent) -> void:
             _open_menu()
         else:
             get_tree().quit(0)
+        return
+    if event.pressed and key == KEY_C and venue:
+        venue.tracking = not venue.tracking
+        if not venue.tracking:
+            camera.transform = venue.home
+            camera.fov = 50
         return
     if event.pressed and key == KEY_M and audio:
         audio.toggle()
@@ -1358,6 +1379,8 @@ func _update_hud() -> void:
     if menu:
         sound_status += ("    同機雙人" if local_duel else "    CPU " + ArenaMenu.LEVELS[difficulty]) + "    Esc 選單"
     lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)
+    if venue:
+        lines.append("%s場   摩擦 ×%.1f    C %s鏡頭" % [Venue.NAMES[field], Venue.GRIP[field], "跟隨" if venue.tracking else "固定"])
     if league:
         lines.append("搶 4 分　第 %d 局　%s %d 比 %d %s　N 新比賽" % [
             circuit.round_no, first_name, circuit.score.x, circuit.score.y, second_name])

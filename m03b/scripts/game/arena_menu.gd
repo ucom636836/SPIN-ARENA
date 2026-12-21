@@ -14,6 +14,8 @@ var local_duel := false
 var opponents: Array[Button] = []
 var difficulty_label: Label
 var difficulty_row: HBoxContainer
+var field := 0
+var fields: Array[Button] = []
 var mode := 0
 var level := 1
 var settings: VBoxContainer
@@ -46,7 +48,7 @@ func _style(color: String, border: String) -> StyleBoxFlat:
 func _button(parent: Control, title: String, action: Callable, primary := false) -> Button:
     var b := Button.new()
     b.text = title
-    b.custom_minimum_size.y = 42
+    b.custom_minimum_size.y = 38
     b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
     b.add_theme_font_size_override("font_size", 17)
     b.add_theme_stylebox_override("normal", _style("136470", "4ddbd8") if primary else _style("16263c", "293f59"))
@@ -98,13 +100,13 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    5.1", 16, "ffbd80")
+    _label(banner, "競技場    /    5.2", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
     settings = VBoxContainer.new()
     box.add_child(settings)
-    settings.add_theme_constant_override("separation", 9)
+    settings.add_theme_constant_override("separation", 6)
     var row := _row(settings)
     for title in ["玩家 vs CPU", "同機雙人"]:
         var choice := _button(row, title, _opponent.bind(opponents.size() == 1))
@@ -115,6 +117,11 @@ func _ready() -> void:
         var b := _button(row, MODES[i], _mode.bind(i))
         b.toggle_mode = true
         modes.append(b)
+    row = _row(settings)
+    for title in ["星環 · 標準", "冰川 · 低摩擦", "熔岩 · 高摩擦"]:
+        var choice := _button(row, title, _field.bind(fields.size()))
+        choice.toggle_mode = true
+        fields.append(choice)
     rules = _label(settings, "", 15)
     rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     rules.custom_minimum_size.y = 64
@@ -143,7 +150,7 @@ func _ready() -> void:
             "放開即鎖定，雙方就緒後同步發射。可輪流蓄力。",
             "單人    方向鍵調整方向及轉速，空白鍵蓄力，放開發射。",
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
-            "M           音效開關              Esc    暫停並開啟選單",
+            "M           音效開關    C 切換鏡頭    Esc    暫停並開啟選單",
             "拖曳選手面板上方的陀螺，可旋轉模型及調整視角。"]:
         _label(guide, line, 17)
     back = _button(guide, "返回選單", _guide.bind(false), true)
@@ -157,7 +164,13 @@ func _opponent(duel: bool) -> void:
     difficulty_row.visible = not duel
     tip.visible = not duel
 
-func open(league: bool, difficulty: int, continuing: bool, duel := false) -> void:
+func _field(index: int) -> void:
+    field = index
+    for i in fields.size():
+        fields[i].set_pressed_no_signal(i == index)
+
+func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0) -> void:
+    _field(index)
     _opponent(duel)
     _mode(0 if league else 1)
     _level(difficulty)
