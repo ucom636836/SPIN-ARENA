@@ -183,3 +183,7 @@ python native/verify_m32.py godot
 ```
 
 沿用 M3.2 的嚴格比對腳本，會列出所有基準超差或摘要差異並傳回非零。Linux 使用 GCC 測試用動態庫。Windows x64 DLL 以 LLVM-MinGW 20261215 UCRT 和 godot-cpp godot-4.3-stable 交叉編譯，停用浮點收縮及 fast-math。已檢查 PE 匯出 spin_native_init 和相依項，尚未在 Windows 實機載入測試。SHA-256 為 `258d23b75657a3936d03d89dcfeb472440370540f32a6ea1e973e7468f36f3f3`。
+
+## M3.4 效能量測
+
+[效能量測報告](M3_RESULTS.md) 收錄 960 Hz 配對測試、影格超時率與重跑步驟。Windows 實機驗證仍待完成。
