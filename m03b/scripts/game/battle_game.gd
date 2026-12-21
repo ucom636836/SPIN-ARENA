@@ -9,10 +9,12 @@ extends Node3D
 # Controls (aim phase):
 #   Left / Right (A / D)   launch direction
 #   Up / Down (W / S)      spin (RPM)
+#   Q / E                  cycle player / CPU top before charging
 #   hold Space             charge the launch speed, release to launch
 # Any phase: R new battle (next CPU seed), Esc quit.
 #
 # Command line (after "--"):
+#   player_top=standard|low|high    cpu_top=standard|low|high
 #   seed=<n>       CPU seed of the first battle (default 1)
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
@@ -62,6 +64,22 @@ const CPU_SPEED_MIN := 0.5
 const CPU_SPEED_MAX := 1.2
 const CPU_RPM_MIN := 1400.0
 const CPU_RPM_MAX := 2200.0
+
+# Both variants use the existing 50 g parts model. The weight disc
+# clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
+const TOP_IDS := ["standard", "low", "high"]
+const TOP_NAMES := ["標準", "低重心", "高重心"]
+const WEIGHT_CENTRES := [0.0, 0.010, 0.026]
+var player_type := 0
+var cpu_type := 0
+
+
+func _apply_type(top: DiagnosticTop, index: int) -> void:
+    if index == 0:
+        top.configure_mass(test.mass_model, test.com_height_m)
+    else:
+        top.configure_mass("parts", DiagnosticTop.parts_com_y(WEIGHT_CENTRES[index]))
+
 
 enum Phase { AIM, BATTLE, RESULT }
 
@@ -145,6 +163,15 @@ var _max_hit_dv: float = 0.0
 
 func _ready() -> void:
     var args := _parse_args()
+    player_type = TOP_IDS.find(args.get("player_top", "standard"))
+    cpu_type = TOP_IDS.find(args.get("cpu_top", "standard"))
+    if player_type < 0 or cpu_type < 0:
+        push_error("player_top and cpu_top must be standard, low or high")
+        set_process(false)
+        set_physics_process(false)
+        set_process_unhandled_input(false)
+        get_tree().quit(2)
+        return
     seed_value = int(args.get("seed", "1"))
     autoplay = args.has("autoplay")
     _benchmark = args.has("benchmark")
@@ -337,12 +364,13 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
     panel.set_anchors_and_offsets_preset(
         Control.PRESET_BOTTOM_RIGHT if right else Control.PRESET_BOTTOM_LEFT,
         Control.PRESET_MODE_MINSIZE, 16)
-    _gauges[top] = {"rpm": bars.rpm, "tilt": bars.tilt, "text": text}
+    _gauges[top] = {"title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
 
 
 func _update_gauges() -> void:
     for top in _gauges:
         var g: Dictionary = _gauges[top]
+        g.title.text = ("你 · " + TOP_NAMES[player_type]) if top == player else ("CPU · " + TOP_NAMES[cpu_type])
         var rpm: float = top.current_rpm()
         var tilt: float = top.current_tilt_deg()
         g.rpm.value = rpm
@@ -558,6 +586,10 @@ func _new_battle() -> void:
 
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
+    if player_type != 0:
+        _apply_type(player, player_type)
+    if cpu_type != 0:
+        _apply_type(cpu, cpu_type)
     edge_body.visible = false
     wall_body.visible = false
     player.hold(_start_xform(Vector2(START_RADIUS, 0.0), LAUNCH_TILT_DEG))
@@ -598,6 +630,10 @@ func _launch() -> void:
     test.top2_launch_tilt_deg = -LAUNCH_TILT_DEG
     test.top2_launch_rpm = cpu_rpm
     test.top2_launch_linear_velocity = cpu_dir * cpu_speed
+    if player_type != 0 or cpu_type != 0:
+        print("tops player=%s cpu=%s com_mm=%.2f,%.2f" % [
+            TOP_IDS[player_type], TOP_IDS[cpu_type],
+            player.center_of_mass.y * 1000.0, cpu.center_of_mass.y * 1000.0])
     judge = BattleJudge.new(test)
     _max_arena_overlap = 0.0
     _max_top_overlap = 0.0
@@ -778,7 +814,13 @@ func _unhandled_input(event: InputEvent) -> void:
         return
     if phase != Phase.AIM or autoplay:
         return
-    if event.pressed and (key == KEY_UP or key == KEY_W):
+    if event.pressed and not charging and key == KEY_Q:
+        player_type = (player_type + 1) % TOP_IDS.size()
+        _apply_type(player, player_type)
+    elif event.pressed and not charging and key == KEY_E:
+        cpu_type = (cpu_type + 1) % TOP_IDS.size()
+        _apply_type(cpu, cpu_type)
+    elif event.pressed and (key == KEY_UP or key == KEY_W):
         spin_rpm = minf(RPM_MAX, spin_rpm + RPM_STEP)
     elif event.pressed and (key == KEY_DOWN or key == KEY_S):
         spin_rpm = maxf(RPM_MIN, spin_rpm - RPM_STEP)
@@ -806,7 +848,12 @@ func _update_arrow() -> void:
 
 func _update_hud() -> void:
     var lines: PackedStringArray = []
-    lines.append("SPIN ARENA 原型    CPU 種子 %d" % seed_value)
+    lines.append("SPIN ARENA    種子 %d" % seed_value)
+    if phase == Phase.AIM:
+        var keys := not charging and not autoplay
+        lines.append("%s玩家 %s  ·  %s電腦 %s" % [
+            "[Q] " if keys else "", TOP_NAMES[player_type],
+            "[E] " if keys else "", TOP_NAMES[cpu_type]])
     match phase:
         Phase.AIM:
             lines.append("方向 %.0f°（←/→）  轉速 %.0f RPM（↑/↓）" % [aim_deg, spin_rpm])
