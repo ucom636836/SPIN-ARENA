@@ -2,6 +2,7 @@ extends ColorRect
 
 signal closed(apply: bool, parts: Vector3i)
 
+const Burst := preload("res://scripts/game/burst.gd")
 const Workshop := preload("res://scripts/game/workshop.gd")
 const DESIGN := Vector2(920, 510)
 const INK := Color("101d30")
@@ -34,7 +35,7 @@ func _ready() -> void:
     page.size = DESIGN
     resized.connect(_fit)
     _fit()
-    _label("SPIN ARENA  /  M4.3     組裝工坊", 24, 15, 23, accent)
+    _label("SPIN ARENA  /  M4.4     組裝工坊", 24, 15, 23, accent)
     _label("電腦配置" if cpu else "玩家配置", 778, 19, 18, MUTED)
     _card(24, 64, 408, 376)
     _card(446, 64, 450, 376)
@@ -131,20 +132,6 @@ func _preview() -> void:
     for node in model.get_children():
         if node is MeshInstance3D and is_equal_approx(node.mesh.top_radius, DiagnosticTop.RADIUS):
             node.material_override.albedo_color = accent.darkened(0.28)
-    # The live diagnostic body supplies the cap and weight. Complete the
-    # silhouette with the shaft and spherical contact point in this view.
-    var shaft := CylinderMesh.new()
-    shaft.top_radius = DiagnosticTop.SHAFT_RADIUS
-    shaft.bottom_radius = DiagnosticTop.SHAFT_RADIUS
-    shaft.height = DiagnosticTop.BODY_Y - DiagnosticTop.TIP_RADIUS
-    var tip := SphereMesh.new()
-    tip.radius = DiagnosticTop.TIP_RADIUS
-    tip.height = 2.0 * tip.radius
-    for mesh in [shaft, tip]:
-        var part := MeshInstance3D.new()
-        part.mesh = mesh
-        part.position.y = tip.radius + (shaft.height * 0.5 if mesh == shaft else 0.0)
-        model.add_child(part)
     for angle in [Vector3(-55, -30, 0), Vector3(25, 140, 0)]:
         var light := DirectionalLight3D.new()
         light.rotation_degrees = angle
@@ -191,6 +178,8 @@ func _choose(item: int, slot: int) -> void:
 
 func _refresh(parts: Vector3i) -> void:
     editor.apply(model, parts)
+    editor.preview.assemble()
+    editor.stats.text += "   固鎖 %.2f m/s" % Burst.threshold(Workshop.BLADES[parts.y])
     caption.text = "%s  /  %s  /  %s" % [Workshop.CAPS[parts.x], Workshop.LOCKS[parts.y], Workshop.TIPS[parts.z]]
     message.text = "50 g   ·   重心 %.2f mm" % (model.center_of_mass.y * 1000)
     var mu := model.arena_floor_friction

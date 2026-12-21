@@ -69,6 +69,8 @@ const CPU_RPM_MAX := 2200.0
 # clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
 const Workshop := preload("res://scripts/game/workshop.gd")
 var workshops := {}
+var burst := preload("res://scripts/game/burst.gd").new()
+var debris: Array[Node3D] = []
 const Studio := preload("res://scripts/game/studio.gd")
 var studio: Studio
 var battle_ui: CanvasLayer
@@ -691,6 +693,11 @@ func _random_launch() -> PackedFloat64Array:
 
 
 func _new_battle() -> void:
+    for model in debris:
+        model.free()
+    debris.clear()
+    player.show()
+    cpu.show()
     rng.seed = seed_value
     test = base_case.duplicate()
     var hz_scale: int = maxi(1, int(ProjectSettings.get_setting(
@@ -781,6 +788,9 @@ func _launch() -> void:
         print("tops player=%s cpu=%s com_mm=%.2f,%.2f" % [
             TOP_IDS[player_type], TOP_IDS[cpu_type],
             player.center_of_mass.y * 1000.0, cpu.center_of_mass.y * 1000.0])
+    var first: Workshop = workshops[player]
+    var second: Workshop = workshops[cpu]
+    burst.reset(first.active or second.active, Workshop.BLADES[first.parts.y], Workshop.BLADES[second.parts.y])
     judge = BattleJudge.new(test)
     _max_arena_overlap = 0.0
     _max_top_overlap = 0.0
@@ -836,10 +846,36 @@ func _physics_process(delta: float) -> void:
         if not (p.is_finite() and top.linear_velocity.is_finite()
                 and top.angular_velocity.is_finite()):
             _finite = false
+    var broken := burst.sample(_in_hit, _last_hit_dv)
+    if broken != 0:
+        judge._finish(0 if broken == 3 else 3 - broken, "both_burst" if broken == 3 else "burst", t, step)
+        _end_battle()
+        _scatter(broken)
+        return
     judge.add(1, step, t, player.current_rpm(), player.body_on_floor())
     judge.add(2, step, t, cpu.current_rpm(), cpu.body_on_floor())
     if judge.finished():
         _end_battle()
+
+
+func _scatter(mask: int) -> void:
+    for i in 2:
+        var top: DiagnosticTop = player if i == 0 else cpu
+        top.hold(top.global_transform)
+        if not (mask & (1 << i)):
+            continue
+        var w: Workshop = workshops[top]
+        var ids := w.parts
+        var model := Workshop.Assembly.new()
+        add_child(model)
+        debris.append(model)
+        model.global_position = Vector3(top.global_position.x, 0, top.global_position.z)
+        model.build(ids, Workshop.HEIGHT_MM[ids.y] * 0.001, Workshop.SPOKES[ids.x],
+            Workshop.BLADES[ids.y], Color(Workshop.COLORS[ids.x]), w.team)
+        for piece in model.pieces:
+            piece.global_transform = top.global_transform * piece.transform
+        top.hide()
+        model.scatter(0.0 if i == 0 else PI)
 
 
 func _end_battle() -> void:
@@ -854,7 +890,7 @@ func _end_battle() -> void:
             text = "你贏了"
         _:
             text = "你輸了"
-    var why := {"fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
+    var why := {"burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
     var d: PackedStringArray = []
@@ -1036,6 +1072,9 @@ func _update_hud() -> void:
             if phase == Phase.RESULT and judge != null and judge.end_time >= 0.0:
                 t = judge.end_time   # the tops keep moving; the battle does not
             lines.append("時間 %.1f / %.0f 秒    碰撞 %d 次" % [minf(t, 30.0), test.battle_time_limit_s, hits])
+            if burst.enabled:
+                lines.append("固鎖剩餘   你 %d%%    CPU %d%%" % [
+                    ceili(100 * maxf(0, 1 - burst.damage.x)), ceili(100 * maxf(0, 1 - burst.damage.y))])
             if _last_hit_age < HIT_TEXT_S:
                 lines.append("撞擊！速度變化 %.2f m/s" % _last_hit_dv)
     hud.text = "\n".join(lines)

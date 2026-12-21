@@ -22,7 +22,10 @@ var parts: Vector3i
 var active := false
 var panel := VBoxContainer.new()
 var selectors: Array[OptionButton] = []
-var preview := Node3D.new()
+const Assembly := preload("res://scripts/game/assembly.gd")
+var preview := Assembly.new()
+var body: MeshInstance3D
+var team := Color("47aacb")
 var stats := Label.new()
 
 
@@ -41,6 +44,10 @@ static func parse(value: String) -> Vector3i:
 
 func _init(top: DiagnosticTop, box: VBoxContainer, callback: Callable) -> void:
     top.add_child(preview)
+    for child in top.get_children():
+        if child is MeshInstance3D and child.mesh is CylinderMesh and is_equal_approx(child.mesh.top_radius, DiagnosticTop.RADIUS):
+            body = child
+            team = body.material_override.albedo_color
     box.add_child(panel)
     var row := HBoxContainer.new()
     panel.add_child(row)
@@ -70,6 +77,7 @@ func _init(top: DiagnosticTop, box: VBoxContainer, callback: Callable) -> void:
 func preset(index: int) -> void:
     active = false
     preview.visible = false
+    body.show()
     parts = PRESETS[index]
     stats.text = "點選任一零件套用自訂組合"
     for i in 3:
@@ -90,43 +98,6 @@ func apply(top: DiagnosticTop, selection: Vector3i) -> void:
     top.inertia_valid = top._check_inertia()
     top.arena_floor_friction = MU[parts.z]
     stats.text = "軸慣量 %.2f g·cm²   地面摩擦 %.2f" % [top.inertia.y * 1e7, top.arena_floor_friction]
-    _paint(height)
-
-
-func _paint(height: float) -> void:
-    for child in preview.get_children():
-        child.free()
-    preview.visible = true
-    preview.position.y = maxf(DiagnosticTop.BODY_Y + DiagnosticTop.HEIGHT / 2.0,
-        height + DiagnosticTop.WEIGHT_HEIGHT / 2.0)
-    # Inlaid spokes identify the cap, perimeter marks the lock, centre the tip.
-    _marks(SPOKES[parts.x], 0.010, 0.009, 0.003, Color(COLORS[parts.x]), 0.32)
-    _marks(BLADES[parts.y], 0.0175, 0.0025, 0.004, Color("17213d"), 0.0)
-    var hub := MeshInstance3D.new()
-    var mesh := CylinderMesh.new()
-    mesh.radial_segments = 3 + parts.z
-    mesh.top_radius = 0.0045
-    mesh.bottom_radius = 0.0045
-    mesh.height = 0.0008
-    hub.mesh = mesh
-    hub.position.y = 0.0004
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color(COLORS[parts.z])
-    hub.material_override = mat
-    preview.add_child(hub)
-
-
-func _marks(count: int, radius: float, length: float, width: float, color: Color, skew: float) -> void:
-    var mesh := BoxMesh.new()
-    mesh.size = Vector3(length, 0.0006, width)
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = color
-    for i in count:
-        var mark := MeshInstance3D.new()
-        mark.mesh = mesh
-        mark.material_override = mat
-        mark.rotation.y = TAU * i / count
-        mark.position = mark.basis.x * radius
-        mark.position.y = 0.0003
-        mark.rotation.y += skew
-        preview.add_child(mark)
+    body.hide()
+    top._weight_visual.hide()
+    preview.build(parts, height, SPOKES[parts.x], BLADES[parts.y], Color(COLORS[parts.x]), team)
