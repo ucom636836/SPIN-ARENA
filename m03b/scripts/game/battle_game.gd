@@ -166,6 +166,10 @@ var judge: BattleJudge
 var launch_frame: int = -1
 var hold_steps: int = 0
 var pending_launch: bool = false
+const Circuit := preload("res://scripts/game/circuit.gd")
+var circuit := Circuit.new()
+var league := true
+var departures: Array[Tween] = []
 var autoplay: bool = false
 var battles_left: int = 1
 var hits: int = 0
@@ -222,6 +226,7 @@ func _ready() -> void:
         return
     seed_value = int(args.get("seed", "1"))
     autoplay = args.has("autoplay")
+    league = not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
@@ -634,6 +639,7 @@ func _paint_top(top: DiagnosticTop, color: Color) -> void:
 func _build_arena_mesh() -> void:
     var old := get_node_or_null("ArenaMesh")
     if old != null:
+        remove_child(old)
         old.queue_free()
     var profile := PackedVector2Array()
     var rho_start: float = arena._cx + arena.fillet * arena._t.x
@@ -648,6 +654,8 @@ func _build_arena_mesh() -> void:
     profile.append(Vector2(arena.radius + 0.01, arena._cy + 0.03))
     profile.append(Vector2(arena.radius + 0.01, -0.01))
 
+    if league:
+        profile = PackedVector2Array([Vector2.ZERO, Vector2(0.125, 0), Vector2(0.15, 0)])
     var st := SurfaceTool.new()
     st.begin(Mesh.PRIMITIVE_TRIANGLES)
     var segments := 96
@@ -655,15 +663,18 @@ func _build_arena_mesh() -> void:
         var t0: float = TAU * float(s) / segments
         var t1: float = TAU * float(s + 1) / segments
         for k in profile.size() - 1:
+            if league and k == 1 and Circuit.slot_angle((t0 + t1) * 0.5):
+                continue
             var p0 := profile[k]
             var p1 := profile[k + 1]
             var a := Vector3(p0.x * cos(t0), p0.y, p0.x * sin(t0))
             var b := Vector3(p0.x * cos(t1), p0.y, p0.x * sin(t1))
             var c := Vector3(p1.x * cos(t1), p1.y, p1.x * sin(t1))
             var d := Vector3(p1.x * cos(t0), p1.y, p1.x * sin(t0))
-            st.add_vertex(a)
-            st.add_vertex(c)
-            st.add_vertex(b)
+            if not league or k > 0:
+                st.add_vertex(a)
+                st.add_vertex(c)
+                st.add_vertex(b)
             st.add_vertex(a)
             st.add_vertex(d)
             st.add_vertex(c)
@@ -677,6 +688,8 @@ func _build_arena_mesh() -> void:
     mat.cull_mode = BaseMaterial3D.CULL_DISABLED
     mesh_node.material_override = mat
     add_child(mesh_node)
+    if league:
+        Circuit.decorate(mesh_node)
 
 
 # ========================================
@@ -692,7 +705,11 @@ func _random_launch() -> PackedFloat64Array:
     return PackedFloat64Array([aim, speed, rpm])
 
 
-func _new_battle() -> void:
+func _new_battle(restart := false) -> void:
+    for tween in departures:
+        tween.kill()
+    departures.clear()
+    circuit.begin(restart)
     for model in debris:
         model.free()
     debris.clear()
@@ -704,6 +721,8 @@ func _new_battle() -> void:
         "spin_arena/physics_hz_scale", 1)))
     test.physics_hz *= hz_scale
     test.battle_time_limit_s = 30.0
+    if league:
+        test.arena_radius_m = 0.25  # Keep the analytic wall beyond the exit line.
     arena = ArenaProfile.from_test(test)
     _build_arena_mesh()
 
@@ -831,7 +850,10 @@ func _physics_process(delta: float) -> void:
     if touching and not _was_touching:
         hits += 1
     _was_touching = touching
+    var previous_contact := _in_hit
     _track_hits()
+    if league and _in_hit and not previous_contact:
+        circuit.impact(t)
     for top in [player, cpu]:
         var o: Vector2 = top.last_overlaps()
         if o.x > _max_arena_overlap:
@@ -846,16 +868,57 @@ func _physics_process(delta: float) -> void:
         if not (p.is_finite() and top.linear_velocity.is_finite()
                 and top.angular_velocity.is_finite()):
             _finite = false
+    if league and _check_exits(step, t):
+        return
     var broken := burst.sample(_in_hit, _last_hit_dv)
     if broken != 0:
         judge._finish(0 if broken == 3 else 3 - broken, "both_burst" if broken == 3 else "burst", t, step)
-        _end_battle()
         _scatter(broken)
+        _end_battle()
         return
     judge.add(1, step, t, player.current_rpm(), player.body_on_floor())
     judge.add(2, step, t, cpu.current_rpm(), cpu.body_on_floor())
     if judge.finished():
+        if league and judge.reason == "time_limit":
+            var gap := player.current_rpm() - cpu.current_rpm()
+            judge.winner = 0 if absf(gap) < 0.01 else (1 if gap > 0 else 2)
         _end_battle()
+    elif league:
+        circuit.rail(player, 0, t)
+        circuit.rail(cpu, 1, t)
+
+
+func _check_exits(step: int, t: float) -> bool:
+    var exits := [Circuit.exit_kind(player.global_position), Circuit.exit_kind(cpu.global_position)]
+    if exits[0] == "" and exits[1] == "":
+        return false
+    if exits[0] != "" and exits[1] != "":
+        judge._finish(0, "both_exit", t, step)
+    else:
+        var lost := 0 if exits[0] != "" else 1
+        judge._finish(2 - lost, circuit.finish_reason(lost, exits[lost], t), t, step)
+    for i in 2:
+        var top: DiagnosticTop = player if i == 0 else cpu
+        var start := top.global_position
+        var velocity := top.linear_velocity
+        top.hold(top.global_transform)
+        if exits[i] != "":
+            var tween := create_tween()
+            departures.append(tween)
+            tween.tween_method(_depart.bind(top, start, velocity, exits[i] == "pocket"), 0.0, 1.0, 0.48)
+    _end_battle()
+    return true
+
+
+func _depart(u: float, top: DiagnosticTop, start: Vector3, v: Vector3, pocket: bool) -> void:
+    var radial := Vector3(start.x, 0, start.z).normalized()
+    var pos := start + u * (radial * (0.015 if pocket else 0.045) + v * 0.04)
+    pos.y = start.y - 0.065 * u * u
+    if not pocket:
+        pos.y += 0.15 * u * (1.0 - u)
+    top.global_position = pos
+    if u >= 1.0:
+        top.hide()
 
 
 func _scatter(mask: int) -> void:
@@ -890,7 +953,13 @@ func _end_battle() -> void:
             text = "你贏了"
         _:
             text = "你輸了"
-    var why := {"burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
+    if league:
+        circuit.settle(judge.winner, judge.reason)
+        if circuit.complete():
+            text = "你贏得比賽" if judge.winner == 1 else "CPU 贏得比賽"
+        print("League round %d score %s rails %s" % [circuit.round_no, circuit.score, circuit.triggers])
+    var why := {"dash": "衝刺落袋", "pocket": "落袋", "out": "出界", "both_exit": "同時離場",
+        "burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
         "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
     var d: PackedStringArray = []
@@ -899,7 +968,11 @@ func _end_battle() -> void:
         aim_deg, player_speed, spin_rpm, player.current_rpm(), player.current_tilt_deg()])
     d.append("CPU  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
         cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
-    d.append("按 R 開始下一場")
+    if league:
+        d.append("你 %d 比 %d CPU　本局 +%d　R %s" % [circuit.score.x, circuit.score.y,
+            circuit.awarded, "新比賽" if circuit.complete() else "下一局"])
+    else:
+        d.append("按 R 開始下一場")
     result_detail.text = "\n".join(d)
     result_panel.visible = true
     _place_result_panel.call_deferred()   # after the labels resize
@@ -1022,8 +1095,13 @@ func _unhandled_input(event: InputEvent) -> void:
     if event.pressed and key in [KEY_F, KEY_G]:
         _open_studio(player if key == KEY_F else cpu)
         return
-    if event.pressed and key == KEY_R:
+    if league and event.pressed and key == KEY_N:
         seed_value += 1
+        _new_battle(true)
+        return
+    if event.pressed and key == KEY_R:
+        if not league or phase != Phase.BATTLE:
+            seed_value += 1
         _new_battle()
         return
     if phase != Phase.AIM or autoplay:
@@ -1061,6 +1139,9 @@ func _update_arrow() -> void:
 func _update_hud() -> void:
     var lines: PackedStringArray = []
     lines.append("SPIN ARENA    種子 %d" % seed_value)
+    if league:
+        lines.append("搶 4 分　第 %d 局　你 %d 比 %d CPU　N 新比賽" % [
+            circuit.round_no, circuit.score.x, circuit.score.y])
     match phase:
         Phase.AIM:
             lines.append("方向 %.0f°（←/→）  轉速 %.0f RPM（↑/↓）" % [aim_deg, spin_rpm])
@@ -1072,6 +1153,10 @@ func _update_hud() -> void:
             if phase == Phase.RESULT and judge != null and judge.end_time >= 0.0:
                 t = judge.end_time   # the tops keep moving; the battle does not
             lines.append("時間 %.1f / %.0f 秒    碰撞 %d 次" % [minf(t, 30.0), test.battle_time_limit_s, hits])
+            if league and phase == Phase.BATTLE:
+                lines.append("R 重打本局　加速軌　你 %s　CPU %s" % [
+                    "衝刺中" if t <= circuit.boosted[0] else "—",
+                    "衝刺中" if t <= circuit.boosted[1] else "—"])
             if burst.enabled:
                 lines.append("固鎖剩餘   你 %d%%    CPU %d%%" % [
                     ceili(100 * maxf(0, 1 - burst.damage.x)), ceili(100 * maxf(0, 1 - burst.damage.y))])
