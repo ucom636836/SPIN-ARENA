@@ -123,6 +123,9 @@ func _choose_part(item: int, slot: int, top: DiagnosticTop) -> void:
         return
     var selection := w.parts
     selection[slot] = item
+    if career and top == player and not menu.profile.allowed(selection):
+        w.selectors[slot].select(w.parts[slot])
+        return
     _assemble(top, selection)
     _update_gauges()
 
@@ -330,9 +333,19 @@ func _open_menu(continuing := true) -> void:
     menu.open(league, difficulty, continuing, local_duel, field, cup != null, career)
 
 
+func _sync_unlocks() -> void:
+    var w: Workshop = workshops[player]
+    for slot in 3:
+        for j in Workshop.CATALOG[slot].size():
+            var locked_part := career and not menu.profile.unlocked(slot, j)
+            w.selectors[slot].set_item_disabled(j, locked_part)
+            w.selectors[slot].set_item_text(j, Workshop.CATALOG[slot][j] + (" · 未解鎖" if locked_part else ""))
+
+
 func _resume_match() -> void:
     if phase == Phase.BATTLE and not pending_launch:
         launch_frame += Engine.get_physics_frames() - paused_frame
+    _sync_unlocks()
     menu.hide()
     get_tree().paused = false
     battle_ui.show()
@@ -350,6 +363,8 @@ func _start_match(use_league: bool, level: int) -> void:
         workshops[cpu].active = saved_custom
         workshops[cpu].parts = saved_cpu_parts
     career = menu.career
+    if career and workshops[player].active and not menu.profile.allowed(workshops[player].parts):
+        _apply_type(player, player_type)
     if menu.cup or career:
         saved_cpu_type = cpu_type
         saved_cpu_parts = workshops[cpu].parts
@@ -1296,6 +1311,8 @@ func _open_studio(top: DiagnosticTop) -> void:
     if studio != null or charging or p2_charging or _busy(top) or autoplay or phase != Phase.AIM:
         return
     studio = Studio.new()
+    if career:
+        studio.profile = menu.profile
     studio.local_duel = local_duel
     studio.cpu = top == cpu
     if studio.cpu:

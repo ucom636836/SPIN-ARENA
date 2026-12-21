@@ -22,6 +22,13 @@ var fields: Array[Button] = []
 var mode := 0
 var level := 1
 var settings: VBoxContainer
+var shop := VBoxContainer.new()
+var balance: Label
+var notice: Label
+var stock := GridContainer.new()
+var tabs: Array[Button] = []
+var category := 0
+var shop_button: Button
 var guide: VBoxContainer
 var rules: Label
 var tip: Label
@@ -103,7 +110,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    5.5", 16, "ffbd80")
+    _label(banner, "競技場    /    5.6", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -141,8 +148,21 @@ func _ready() -> void:
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
     row = _row(settings)
+    shop_button = _button(row, "商店與圖鑑", _shop.bind(true))
     help = _button(row, "操作教學", _guide.bind(true))
     _button(row, "離開遊戲", get_tree().quit)
+    box.add_child(shop)
+    shop.hide()
+    balance = _label(shop, "", 19, "ffcf79")
+    row = _row(shop)
+    for i in 3:
+        var tab := _button(row, profile.Parts.LABELS[i], _catalog.bind(i))
+        tab.toggle_mode = true
+        tabs.append(tab)
+    stock.columns = 2
+    shop.add_child(stock)
+    notice = _label(shop, "", 15, "75ece4")
+    _button(shop, "返回選單", _shop.bind(false))
     guide = VBoxContainer.new()
     box.add_child(guide)
     guide.hide()
@@ -225,7 +245,58 @@ func _resume() -> void:
 func _input(event: InputEvent) -> void:
     if visible and event.is_action_pressed("ui_cancel"):
         get_viewport().set_input_as_handled()
-        if guide.visible:
+        if shop.visible:
+            _shop(false)
+        elif guide.visible:
             _guide(false)
         elif resume.visible:
             _resume()
+
+func _shop(active: bool) -> void:
+    shop.visible = active
+    settings.visible = not active
+    if active:
+        _catalog(category)
+        tabs[category].grab_focus()
+    else:
+        _mode(mode)
+        shop_button.grab_focus()
+
+func _catalog(slot: int) -> void:
+    category = slot
+    for i in 3:
+        tabs[i].set_pressed_no_signal(i == slot)
+    var count := 0
+    for i in 3:
+        for j in profile.RANK[i].size():
+            if profile.unlocked(i, j):
+                count += 1
+    balance.text = "收藏 %d / 22     金幣 %d" % [count, profile.coins]
+    notice.text = "點選價格直接購買，僅生涯需解鎖。稀有度不增加能力。"
+    for child in stock.get_children():
+        stock.remove_child(child)
+        child.queue_free()
+    for j in profile.RANK[slot].size():
+        var rank: int = profile.RANK[slot][j]
+        var price: int = profile.COST[rank]
+        var collected := profile.unlocked(slot, j)
+        var info := ""
+        match slot:
+            0: info = "%d 輻" % profile.Parts.SPOKES[j]
+            1: info = "%d mm" % profile.Parts.HEIGHT_MM[j]
+            2: info = "摩擦 %.2f" % profile.Parts.MU[j]
+        var title := "%s  %s  ·  %s\n%s" % [profile.TIERS[rank], profile.Parts.CATALOG[slot][j], info,
+            "已收藏" if collected else "購買  %d 金幣" % price]
+        var button := _button(stock, title, _buy.bind(slot, j))
+        button.custom_minimum_size.y = 62
+        button.disabled = collected or price > profile.coins or profile.blocked
+        var tint := Color(["abc3da", "74eadb", "ae99ff", "ffc666"][rank])
+        button.add_theme_color_override("font_color", tint)
+        button.add_theme_color_override("font_disabled_color", tint)
+        button.add_theme_stylebox_override("disabled", _style("0e2036", "253851"))
+
+func _buy(slot: int, item: int) -> void:
+    var message := profile.purchase(slot, item)
+    _catalog(slot)
+    notice.text = message
+    tabs[slot].grab_focus()

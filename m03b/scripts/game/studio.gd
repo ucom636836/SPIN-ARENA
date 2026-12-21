@@ -22,6 +22,7 @@ var yaw := 0.0
 var pitch := 0.66
 var rng := RandomNumberGenerator.new()
 var save_path := "user://spin_player.cfg"
+var profile: RefCounted
 var cpu := false
 var local_duel := false
 var initial := Vector3i.ZERO
@@ -245,5 +246,10 @@ func _load_slot() -> void:
 
 
 func _finish(apply: bool) -> void:
+    if apply and profile and not profile.allowed(editor.parts):
+        for i in 3:
+            if not profile.unlocked(i, editor.parts[i]):
+                message.text = "請先解鎖 " + Workshop.CATALOG[i][editor.parts[i]]
+                return
     closed.emit(apply, editor.parts)
     queue_free()
