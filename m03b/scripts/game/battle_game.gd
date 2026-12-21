@@ -80,6 +80,9 @@ const Skills := preload("res://scripts/game/skills.gd")
 var skills := Skills.new()
 var skill_screen: Array[Control] = []
 var skill_art: Array[Node3D] = []
+const Showcase := preload("res://scripts/game/showcase.gd")
+# M6.2: this round's VS card, entrances and celebration (visual only).
+var showcase: Array[Node] = []
 var field := 0
 var venue: Venue
 const Tournament := preload("res://scripts/game/tournament.gd")
@@ -876,6 +879,7 @@ func _new_battle(restart := false) -> void:
     for overlay in skill_screen:
         overlay.free()
     skill_screen.clear()
+    _clear_showcase()
     skills = Skills.new()
     for tween in departures:
         tween.kill()
@@ -979,8 +983,93 @@ func _new_battle(restart := false) -> void:
     _shot_times = [0.3, 1.0, 3.0]
     _frame_ms = []
     _aim_wait = aim_hold_s
+    if fx and not autoplay and not _benchmark:
+        _present_round.call_deferred()
     if autoplay and _aim_wait <= 0.0:
         _launch()
+
+
+# ========================================
+# M6.2 presentation: VS card, entrances, celebration
+# ========================================
+
+# Deferred from _new_battle, so a round set up behind the menu or a paused
+# tree shows nothing; the next round started from the menu presents.
+func _present_round() -> void:
+    if fx == null or phase != Phase.AIM or not showcase.is_empty() or studio != null:
+        return
+    if get_tree().paused or (menu and menu.visible):
+        return
+    var roles := [player_type, cpu_type]
+    var types := []
+    var marks := []
+    for i in 2:
+        types.append(_type_label(player if i == 0 else cpu, roles[i]))
+        marks.append([Skills.NAMES[roles[i]], Skills.COLORS[roles[i]]])
+    var card := Showcase.VsScreen.new()
+    battle_ui.add_child(card)
+    battle_ui.move_child(card, 0)
+    card.setup([first_name, second_name], types, marks, roles, Showcase.TEAM,
+        _stage_cue.bind(2, "vs", -12.0, 1.0))
+    showcase.append(card)
+    for i in 2:
+        var entry := Showcase.Entrance.new()
+        fx.add_child(entry)
+        entry.begin(player if i == 0 else cpu, roles[i], [0.12, 0.32][i], Color(Skills.COLORS[roles[i]]),
+            _stage_cue.bind(i, "entry", -17.0, [1.0, 0.78, 1.22, 1.1][roles[i]]))
+        showcase.append(entry)
+
+
+func _stage_cue(slot: int, key: String, gain: float, pitch: float) -> void:
+    if audio:
+        audio.stage(slot, key, gain, pitch)
+
+
+func _type_label(top: DiagnosticTop, role: int) -> String:
+    return ("工坊 " if workshops[top].active else "") + TOP_NAMES[role]
+
+
+# End the entrances on their held poses and take the VS card away.
+func _settle_showcase() -> void:
+    for node in showcase:
+        if not is_instance_valid(node):
+            continue
+        if node is Showcase.Entrance:
+            node.finish()
+        elif node is Showcase.VsScreen:
+            node.hide()
+            node.set_process(false)
+
+
+func _clear_showcase() -> void:
+    for node in showcase:
+        if is_instance_valid(node):
+            if node is Showcase.Entrance:
+                node.finish(false)
+            node.free()
+    showcase.clear()
+
+
+func _celebrate() -> void:
+    if fx == null or judge == null or judge.winner == 0:
+        return
+    var i: int = judge.winner - 1
+    var top: DiagnosticTop = player if i == 0 else cpu
+    var role: int = player_type if i == 0 else cpu_type
+    var accent := Color(Skills.COLORS[role])
+    var complete := league and circuit.complete()
+    var banner := Showcase.CelebrationScreen.new()
+    battle_ui.add_child(banner)
+    battle_ui.move_child(banner, 0)
+    banner.setup(i, "CHAMPION" if complete else "VICTORY", "%s  ·  %s  ·  %s" % [
+        first_name if i == 0 else second_name, _type_label(top, role), Skills.NAMES[role]],
+        Showcase.TEAM[i], accent)
+    showcase.append(banner)
+    if top.visible:
+        var crown := Showcase.Crown.new()
+        fx.add_child(crown)
+        crown.begin(top, Showcase.TEAM[i], accent, seed_value * 2 + i)
+        showcase.append(crown)
 
 
 func _start_xform(offset: Vector2, tilt_deg: float) -> Transform3D:
@@ -990,6 +1079,7 @@ func _start_xform(offset: Vector2, tilt_deg: float) -> Transform3D:
 
 
 func _launch() -> void:
+    _settle_showcase()
     if not autoplay:
         player_speed = lerpf(SPEED_MIN, SPEED_MAX, charge)
     var dir := Vector3(cos(deg_to_rad(aim_deg)), 0.0, -sin(deg_to_rad(aim_deg)))
@@ -1182,6 +1272,7 @@ func _end_battle() -> void:
     for effect in skill_art:
         if is_instance_valid(effect):
             effect.hide()
+    _settle_showcase()
     # Slow only the visual departure and debris after the deciding tick.
     if fx and (not departures.is_empty() or not debris.is_empty()):
         fx.speed = BattleFX.FINISH_SPEED
@@ -1235,6 +1326,7 @@ func _end_battle() -> void:
     result_detail.text = "\n".join(d)
     result_panel.visible = true
     _place_result_panel.call_deferred()   # after the labels resize
+    _celebrate()
     print("battle seed=%d player=(%.0f deg, %.2f m/s, %.0f rpm) cpu=(%.0f deg, %.2f m/s, %.0f rpm) hits=%d -> %s" % [
         seed_value, aim_deg, player_speed, spin_rpm, cpu_aim_deg, cpu_speed,
         cpu_rpm, hits, judge.summary()])
@@ -1340,6 +1432,7 @@ func _turn(angle: float, delta: float, left: Key, right: Key, arrows := false) -
 func _open_studio(top: DiagnosticTop) -> void:
     if studio != null or charging or p2_charging or _busy(top) or autoplay or phase != Phase.AIM:
         return
+    _settle_showcase()
     studio = Studio.new()
     if career:
         studio.profile = menu.profile

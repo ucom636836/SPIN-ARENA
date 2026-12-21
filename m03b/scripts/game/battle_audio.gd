@@ -20,9 +20,13 @@ const CUES := {
     "champion": [0.69, 523, 1046, 0.0],
     "charge": [0.2, 160, 160, 0.0],
     "spin": [0.2, 95, 95, 0.0],
+    "vs": [0.62, 150, 70, 0.22],
+    "entry": [0.42, 260, 880, 0.5],
 }
 var clips := {}
 var skill_voices: Array[AudioStreamPlayer] = []
+# M6.2: the round's presentation (entrance P1, entrance P2, VS).
+var stage_voices: Array[AudioStreamPlayer] = []
 var voices: Array[AudioStreamPlayer] = []
 var loop: AudioStreamPlayer
 var muted := false
@@ -41,6 +45,10 @@ func _ready() -> void:
         var channel := AudioStreamPlayer.new()
         add_child(channel)
         skill_voices.append(channel)
+    for slot in 3:
+        var channel := AudioStreamPlayer.new()
+        add_child(channel)
+        stage_voices.append(channel)
 
 func special(side: int, key: String) -> void:
     if muted:
@@ -49,6 +57,15 @@ func special(side: int, key: String) -> void:
     channel.stream = clips[key]
     channel.volume_db = -12.0
     channel.pitch_scale = 1.0 if side == 0 else 0.96
+    channel.play()
+
+func stage(slot: int, key: String, gain := -15.0, pitch := 1.0) -> void:
+    if muted:
+        return
+    var channel := stage_voices[slot]
+    channel.stream = clips[key]
+    channel.volume_db = gain
+    channel.pitch_scale = pitch
     channel.play()
 
 func _synthesize(key: String) -> AudioStreamWAV:
@@ -90,6 +107,16 @@ func _synthesize(key: String) -> AudioStreamWAV:
                 "recharge":
                     var pulse := 0.5 + 0.5 * sin(TAU * u * 4)
                     sample = sample * (0.38 + 0.3 * pulse) + 0.26 * sin(phase * 0.5)
+        if key == "vs":
+            # A low thump under a struck metal ring.
+            var time := i / float(RATE)
+            var ring := sin(TAU * 660 * time) * exp(-time * 6) + 0.5 * sin(TAU * 1490 * time) * exp(-time * 9)
+            var thump := sin(TAU * 58 * time) * exp(-time * 8)
+            sample = 0.3 * sample + 0.38 * ring + 0.42 * thump
+            envelope = minf(1, i / 40.0) * (1.0 - smoothstep(0.55, 1.0, u))
+        elif key == "entry":
+            # A swelling whoosh.
+            envelope = pow(sin(PI * u), 1.5)
         pcm.encode_s16(i * 2, roundi(sample * envelope * 30000))
         phase += TAU * hz / RATE
     var wav := AudioStreamWAV.new()
@@ -104,6 +131,8 @@ func _synthesize(key: String) -> AudioStreamWAV:
 func clear() -> void:
     loop.stop()
     for voice in skill_voices:
+        voice.stop()
+    for voice in stage_voices:
         voice.stop()
     for voice in voices:
         voice.stop()
