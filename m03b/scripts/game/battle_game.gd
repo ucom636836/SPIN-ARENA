@@ -64,6 +64,9 @@ const CPU_SPEED_MIN := 0.5
 const CPU_SPEED_MAX := 1.2
 const CPU_RPM_MIN := 1400.0
 const CPU_RPM_MAX := 2200.0
+const CpuTactics := preload("res://scripts/game/cpu_tactics.gd")
+var tactics := true            # M7.0: CPU launch and skill timing by top type
+var _autoplay_skills := false  # autoplay casts skills (tactics evaluation)
 
 # Both weighted variants use the existing 50 g parts model. The weight disc
 # clears the body (14..22 mm) and the tip (0..5 mm) in both positions.
@@ -292,6 +295,8 @@ func _ready() -> void:
     league = not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
     _no_fx = args.has("no_fx")
+    tactics = not args.has("legacy_cpu")
+    _autoplay_skills = args.has("skills")
     if not autoplay and not _benchmark:
         camera_preferences.load_settings()
         # Headless runs (tests) keep the defaults so a player's settings cannot change them.
@@ -366,6 +371,23 @@ func _ready() -> void:
 
 # M6.9: battle effects and the camera director follow the settings page. They
 # change only between rounds, after the entrances and skill art are cleared.
+func _tactic_label() -> String:
+    return " · " + CpuTactics.LABELS[cpu_type] if tactics and difficulty > 0 and cpu_type >= 0 else ""
+
+
+# M7.0: whether side i casts its charged skill without a key press.
+func skill_auto(i: int, t: float) -> bool:
+    if t < 1.0:
+        return false
+    if i == 0:
+        return autoplay            # tactics evaluation: the autoplay player casts at once
+    if local_duel:
+        return false
+    if not tactics or difficulty == 0:
+        return true                # legacy timing; the easy CPU keeps it
+    return CpuTactics.should_cast(self, t)
+
+
 func _effects_wanted() -> bool:
     return not autoplay and not _benchmark and not _no_fx and game_settings.effects
 
@@ -996,6 +1018,14 @@ func _new_battle(restart := false) -> void:
     cpu_aim_deg = cpu_pick[0]
     cpu_speed = cpu_pick[1]
     cpu_rpm = cpu_pick[2]
+    if tactics:
+        var role := cpu_type
+        if cup or career:
+            role = Tournament.TYPES[menu.profile.rival() if career else cup.entrants[1]]
+        var plan := CpuTactics.launch(role, cpu_pick, cpu_range, CPU_AIM_SPREAD_DEG, Vector2(RPM_MIN, RPM_MAX))
+        cpu_aim_deg = plan[0]
+        cpu_speed = plan[1]
+        cpu_rpm = plan[2]
     # Keep the same random draws and all physical parameters for each level.
     if difficulty == 0:
         cpu_aim_deg *= 1.5
@@ -1291,7 +1321,7 @@ func _physics_process(delta: float) -> void:
             judge.winner = 0 if absf(gap) < 0.01 else (1 if gap > 0 else 2)
         _end_battle()
         return
-    if not autoplay and not _benchmark:
+    if (not autoplay or _autoplay_skills) and not _benchmark:
         var cast := skills.used.count(true)
         skills.tick(self, t, delta, _in_hit and not previous_contact)
         if director and skills.used.count(true) > cast:
@@ -1727,7 +1757,7 @@ func _update_hud() -> void:
     if audio:
         sound_status = "    M 聲音 " + ("關" if audio.muted else "開")
     if menu:
-        sound_status += ("    同機雙人" if local_duel else "    CPU " + ArenaMenu.LEVELS[difficulty]) + "    Esc 選單"
+        sound_status += ("    同機雙人" if local_duel else "    CPU " + ArenaMenu.LEVELS[difficulty] + _tactic_label()) + "    Esc 選單"
     lines.append("SPIN ARENA    種子 %d" % seed_value + sound_status)
     if venue:
         lines.append("%s場   摩擦 ×%.1f    C %s鏡頭" % [Venue.NAMES[field], Venue.GRIP[field], "跟隨" if venue.tracking else "固定"])

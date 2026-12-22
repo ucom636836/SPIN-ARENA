@@ -60,6 +60,7 @@ func run() -> void:
         assert(game.skills.energy[0] == 0)
     game._new_battle()
     game.local_duel = false
+    game.tactics = false   # legacy timing: cast at 1 s; M7.0 tactics are in test_tactics.gd
     game.skills.tick(game, 1.0, 1.0, false)
     assert(game.skills.used == [false, true])
     game._new_battle()

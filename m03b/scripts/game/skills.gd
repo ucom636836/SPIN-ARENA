@@ -25,8 +25,9 @@ func tick(game, t: float, dt: float, contact: bool) -> void:
         if used[i]:
             continue
         energy[i] = minf(100.0, energy[i] + 50.0 * dt + (25.0 if bump else 0.0))
-        var automatic: bool = i == 1 and not game.local_duel and t >= 1.0
-        if energy[i] < 99.99999 or not (armed[i] or automatic):
+        if energy[i] < 99.99999:
+            continue
+        if not armed[i] and not game.skill_auto(i, t):   # M7.0: CPU tactics decide when
             continue
         used[i] = true
         energy[i] = 0.0
