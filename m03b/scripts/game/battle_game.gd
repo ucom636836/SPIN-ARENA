@@ -88,6 +88,8 @@ const Jukebox := preload("res://scripts/game/jukebox.gd")
 var jukebox: Node
 const Director := preload("res://scripts/game/director.gd")
 var director: Node             # M6.4 camera shake and slow motion; null without fx
+const PerfOverlay := preload("res://scripts/game/perf_overlay.gd")
+var perf: Label               # M6.5 F3 readout; null in autoplay and benchmarks
 var field := 0
 var venue: Venue
 const Tournament := preload("res://scripts/game/tournament.gd")
@@ -332,6 +334,7 @@ func _ready() -> void:
             w.parts = parts
             w.active = true
     _new_battle()
+    print("contact solver ", PerfOverlay.solver_name())
     if not autoplay and not _benchmark:
         menu = ArenaMenu.new()
         menu.jukebox = jukebox
@@ -340,6 +343,13 @@ func _ready() -> void:
         menu.camera_changed.connect(_set_camera_effects)
         add_child(menu)
         menu.saved_highlight_requested.connect(_open_saved_highlight)
+        var top_layer := CanvasLayer.new()
+        top_layer.layer = 40
+        top_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+        add_child(top_layer)
+        perf = PerfOverlay.new()
+        perf.game = self
+        top_layer.add_child(perf)
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
         if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):

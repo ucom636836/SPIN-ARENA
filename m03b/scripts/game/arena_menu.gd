@@ -155,7 +155,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    6.7", 16, "ffbd80")
+    _label(banner, "競技場    /    6.8", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -262,7 +262,7 @@ func _ready() -> void:
             "單人    方向鍵調整方向及轉速，空白鍵蓄力，放開發射。",
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
             "M           聲音開關    C 切換鏡頭    Esc    暫停並開啟選單",
-            "選單可分別調整音樂和音效音量，設定會保存。",
+            "選單可分別調整音樂和音效音量，設定會保存。F3 顯示效能。",
             "Z（P1）或 O（P2）預約技能，滿能量施放，每局一次。"]:
         _label(guide, line, 17)
     back = _button(guide, "返回選單", _guide.bind(false), true)

@@ -29,9 +29,22 @@ debug/export_console_wrapper=0
 texture_format/s3tc_bptc=true
 """
 
+# M6.8: the release build of the C++ contact solver (SpinNative) ships with
+# the game; the debug build and static libraries stay behind.
+NATIVE = ("spin_native.gdextension", "spin_native.windows.template_release.x86_64.dll")
+
+def _skip(directory, names):
+    skipped = set(shutil.ignore_patterns(
+        ".godot", "override.cfg", "*.py", "*.md", "__pycache__", "*.log")(directory, names))
+    if Path(directory).name == "bin":
+        skipped |= {n for n in names if n not in NATIVE}
+    return skipped
+
 def stage(target):
-    shutil.copytree(SOURCE, target, ignore=shutil.ignore_patterns(
-        ".godot", "bin", "override.cfg", "*.py", "*.md", "__pycache__", "*.log"))
+    for name in NATIVE:
+        if not (SOURCE / "bin" / name).is_file():
+            raise FileNotFoundError("Missing m03b/bin/" + name)
+    shutil.copytree(SOURCE, target, ignore=_skip)
     config = target / "project.godot"
     text = config.read_text(encoding="utf8")
     text = text.replace("SPIN ARENA M0.3-B Physics Tests", "SPIN ARENA")
@@ -97,10 +110,14 @@ def build(work, output):
     log = run(exe, ["--fixed-fps", "60", "--", "autoplay", "league", "battles=1"], "battle")
     if "battle seed=" not in log or "finite=true" not in log:
         raise RuntimeError("Packaged battle did not complete")
+    if "contact solver C++" not in log:
+        raise RuntimeError("Packaged game did not load the C++ contact solver")
+    if not (output / NATIVE[1]).is_file():
+        raise RuntimeError("Missing " + NATIVE[1] + " next to the game")
     for file in ["LICENSE.txt", "COPYRIGHT.txt"]:
         url = f"https://raw.githubusercontent.com/godotengine/godot/{VERSION}/{file}"
         urllib.request.urlretrieve(url, output / ("Godot-" + file))
-    shutil.copyfile(Path(__file__).with_name("M6_4.md"), output / "README.txt")
+    shutil.copyfile(Path(__file__).with_name("M6_8.md"), output / "README.txt")
     manifest = []
     for f in sorted(output.iterdir()):
         if f.is_file():
@@ -112,4 +129,4 @@ if __name__ == "__main__":
         stage(Path(sys.argv[2]).resolve())
     else:
         with tempfile.TemporaryDirectory() as directory:
-            build(Path(directory), Path.cwd() / "SPIN-ARENA-M6.4-Win64")
+            build(Path(directory), Path.cwd() / "SPIN-ARENA-M6.8-Win64")
