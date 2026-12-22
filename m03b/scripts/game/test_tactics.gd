@@ -120,6 +120,32 @@ func run() -> void:
     check(CpuTactics.should_cast(game, 2.0), "stamina: recharge after losing spin")
     game.cpu_rpm = launch_rpm
 
+    # M8.4: the challenge CPU starts charged and may cast from the launch,
+    # except the balance type; other levels and the player keep the 1 s wait.
+    game.difficulty = 2
+    game.cpu_type = 2
+    game._new_battle()
+    check(game.skills.energy[1] == 100.0 and game.skills.energy[0] == 50.0, "challenge CPU starts charged")
+    game._launch()
+    place(game.cpu, 0.0, 0.0)
+    place(game.player, 0.04, 0.0)
+    check(game.skill_auto(1, 0.3), "challenge attack CPU strikes before 1 s")
+    game.cpu_type = 0
+    check(not game.skill_auto(1, 0.3), "challenge balance CPU still waits 1 s")
+    game.cpu_type = 2
+    game.difficulty = 1
+    check(not game.skill_auto(1, 0.3), "standard CPU waits 1 s")
+    game.difficulty = 2
+    game.challenge_skill = false
+    game._new_battle()
+    check(game.skills.energy[1] == 50.0 and not game.skill_auto(1, 0.3), "no_skill_edge turns it off")
+    game.challenge_skill = true
+    game.local_duel = true
+    game._new_battle()
+    check(game.skills.energy[1] == 50.0, "two players: no edge")
+    game.local_duel = false
+    game.difficulty = 1
+
     print("Tactics failures: %d" % failures)
     if failures == 0:
         print("TACTICS PASS")

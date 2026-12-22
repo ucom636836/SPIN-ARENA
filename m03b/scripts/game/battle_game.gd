@@ -107,6 +107,10 @@ var saved_cpu_type := 0
 var saved_cpu_parts := Vector3i.ZERO
 var saved_custom := false
 var difficulty := 1
+# M8.4: the challenge CPU starts each battle with full skill energy and may
+# cast from the launch (see skill_auto). -- no_skill_edge turns it off, for
+# comparisons in autoplay.
+var challenge_skill := true
 var local_duel := false
 var p2_arrow: MeshInstance3D
 var p2_charging := false
@@ -304,6 +308,8 @@ func _ready() -> void:
     _autoplay_skills = args.has("skills")
     if args.has("level"):            # autoplay comparisons by CPU level
         difficulty = clampi(int(args["level"]), 0, 2)
+    if autoplay and args.has("no_skill_edge"):
+        challenge_skill = false
     if not autoplay and not _benchmark:
         camera_preferences.load_settings()
         # Headless runs (tests) keep the defaults so a player's settings cannot change them.
@@ -390,8 +396,14 @@ func launch_gain(top: DiagnosticTop) -> float:
     return 1.0 + LAUNCH_RPM_BONUS[player_type if top == player else cpu_type]
 
 
+func _cpu_skill_edge() -> bool:
+    return challenge_skill and difficulty == 2 and tactics and not local_duel
+
+
 func skill_auto(i: int, t: float) -> bool:
-    if t < 1.0:
+    # The challenge CPU may cast from the launch, except the balance type: its
+    # tactic casts as soon as it can, and at the launch that halves its speed.
+    if t < 1.0 and not (i == 1 and _cpu_skill_edge() and cpu_type != 0):
         return false
     if i == 0:
         return autoplay            # tactics evaluation: the autoplay player casts at once
@@ -1043,6 +1055,8 @@ func _new_battle(restart := false) -> void:
     if director:
         director.stop()
     skills = Skills.new()
+    if _cpu_skill_edge():
+        skills.energy[1] = 100.0
     for tween in departures:
         tween.kill()
     departures.clear()
