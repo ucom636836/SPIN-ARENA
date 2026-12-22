@@ -3,6 +3,7 @@ extends CanvasLayer
 signal started(league: bool, level: int)
 signal resumed
 signal camera_changed(mode: int)
+signal saved_highlight_requested
 
 const LEVELS := ["入門", "標準", "挑戰"]
 const MODES := ["搶四分賽", "經典單局"]
@@ -18,6 +19,7 @@ var camera_preferences
 var camera_available := false
 var camera_choice: OptionButton
 var camera_tip: Label
+var replay_tip: Label
 const CAMERA_TIPS := [
     "震動、拉近與慢動作。",
     "降低震動與拉近幅度，不啟用慢動作。",
@@ -94,6 +96,11 @@ func _volume(value: float, bus: String) -> void:
         jukebox.set_volume(bus, value / 100.0)
         _sound("slide")
 
+func show_replay_tip(message: String) -> void:
+    replay_tip.text = message
+    replay_tip.visible = not message.is_empty()
+
+
 func _choose_camera(index: int) -> void:
     if not camera_available or camera_preferences == null:
         return
@@ -146,7 +153,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    6.5", 16, "ffbd80")
+    _label(banner, "競技場    /    6.6", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -212,6 +219,10 @@ func _ready() -> void:
     row = _row(settings)
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
+    row = _row(settings)
+    _button(row, "觀看已儲存精彩回放", func(): saved_highlight_requested.emit())
+    replay_tip = _label(settings, "", 14, "a4bed9")
+    replay_tip.hide()
     row = _row(settings)
     shop_button = _button(row, "商店與圖鑑", _open_shop)
     _button(row, "任務與成就", _open_tasks)
@@ -281,6 +292,7 @@ func open(league: bool, difficulty: int, continuing: bool, duel := false, index 
     resume.visible = continuing
     start.text = "重開比賽（清除比分）" if continuing else "開始對戰"
     show()
+    show_replay_tip("")
     _guide(false)
     if continuing:
         resume.grab_focus()

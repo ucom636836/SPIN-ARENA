@@ -15,6 +15,8 @@ var lens := Camera3D.new()
 var caption := Label.new()
 var bar := ProgressBar.new()
 var game
+var archived := false
+var old_focus: Control
 
 func duration() -> float:
     return maxf(0, (frames.size() / 2.0 - 1) / hz)
@@ -60,6 +62,82 @@ func begin(owner_game, highlight: bool) -> void:
     lens.current = true
     var layer := CanvasLayer.new()
     add_child(layer)
+    _controls(layer, highlight)
+
+
+func begin_archive(owner_game, field: int) -> void:
+    game = owner_game
+    archived = true
+    process_mode = Node.PROCESS_MODE_ALWAYS
+    game.add_child(self)
+    old_focus = game.get_viewport().gui_get_focus_owner()
+    game.menu.hide()
+    var layer := CanvasLayer.new()
+    layer.layer = 31
+    add_child(layer)
+    var container := SubViewportContainer.new()
+    layer.add_child(container)
+    container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    container.stretch = true
+    var viewport := SubViewport.new()
+    viewport.own_world_3d = true
+    viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+    container.add_child(viewport)
+    var world := Node3D.new()
+    viewport.add_child(world)
+    var atmosphere := WorldEnvironment.new()
+    atmosphere.environment = Environment.new()
+    atmosphere.environment.background_mode = Environment.BG_COLOR
+    atmosphere.environment.background_color = Color("0d182b")
+    atmosphere.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+    atmosphere.environment.ambient_light_color = Color("a7bed6")
+    world.add_child(atmosphere)
+    var lamp := DirectionalLight3D.new()
+    lamp.rotation_degrees = Vector3(-55, -25, 0)
+    world.add_child(lamp)
+    var floor_mesh := CylinderMesh.new()
+    floor_mesh.top_radius = 0.155
+    floor_mesh.bottom_radius = 0.155
+    floor_mesh.height = 0.007
+    var floor := _archive_mesh(world, floor_mesh, Color(preload("res://scripts/game/venue.gd").FLOOR[field]))
+    floor.position.y = -0.009
+    var rim_mesh := TorusMesh.new()
+    rim_mesh.inner_radius = 0.148
+    rim_mesh.outer_radius = 0.154
+    _archive_mesh(world, rim_mesh, Color("a1cde0"))
+    for color in [Color("4de8ff"), Color("ff9a5a")]:
+        var ghost := Node3D.new()
+        world.add_child(ghost)
+        ghosts.append(ghost)
+        var body := CylinderMesh.new()
+        body.top_radius = 0.022
+        body.bottom_radius = 0.013
+        body.height = 0.012
+        var shell := _archive_mesh(ghost, body, color)
+        shell.position.y = 0.016
+        var marker := BoxMesh.new()
+        marker.size = Vector3(0.022, 0.002, 0.005)
+        var stripe := _archive_mesh(ghost, marker, Color("e8f5ff"))
+        stripe.position = Vector3(0.006, 0.023, 0.0)
+    world.add_child(lens)
+    lens.near = 0.004
+    lens.fov = 50
+    lens.current = true
+    _controls(layer, false)
+
+
+func _archive_mesh(parent: Node3D, mesh: Mesh, color: Color) -> MeshInstance3D:
+    var visual := MeshInstance3D.new()
+    visual.mesh = mesh
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = color
+    visual.material_override = mat
+    parent.add_child(visual)
+    return visual
+
+
+func _controls(layer: CanvasLayer, highlight: bool) -> void:
     var panel := PanelContainer.new()
     layer.add_child(panel)
     panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -107,8 +185,9 @@ func render_frame() -> void:
     bar.value = cursor
     var state := "暫停" if stopped else ("強碰撞 ×0.25" if speed() < 1 else "×1")
     var hint := "H 最強碰撞    " if peak >= 0 else ""
-    caption.text = "重播  %s   %.2f / %.2f 秒   %s\n空白鍵 暫停／繼續    ← → 跳轉    C 鏡頭    %sP／Esc 返回" % [
-        state, cursor, duration(), ANGLES[angle], hint]
+    var title := "已儲存的精彩回放（簡化模型）" if archived else "重播"
+    caption.text = "%s  %s   %.2f / %.2f 秒   %s\n空白鍵 暫停／繼續    ← → 跳轉    C 鏡頭    %sP／Esc 返回" % [
+        title, state, cursor, duration(), ANGLES[angle], hint]
 
 func _process(delta: float) -> void:
     if stopped:
@@ -143,11 +222,16 @@ func _input(event: InputEvent) -> void:
     render_frame()
 
 func finish() -> void:
-    for node in hidden_nodes:
-        node.show()
-    game.camera.current = true
-    game.battle_ui.show()
-    get_tree().paused = false
+    if archived:
+        game.menu.show()
+        if is_instance_valid(old_focus):
+            old_focus.grab_focus()
+    else:
+        for node in hidden_nodes:
+            node.show()
+        game.camera.current = true
+        game.battle_ui.show()
+        get_tree().paused = false
     set_process(false)
     set_process_input(false)
     hide()

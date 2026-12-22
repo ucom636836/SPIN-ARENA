@@ -190,6 +190,8 @@ var wall_body: StaticBody3D
 var wall_shape: CollisionShape3D
 var edge_body: StaticBody3D
 const Replay := preload("res://scripts/game/replay.gd")
+var highlight_archive := preload("res://scripts/game/highlight_archive.gd").new()
+var highlight_saved := false
 var tape: Array[Transform3D] = []
 var peak_dv := -1.0
 var peak_time := -1.0
@@ -337,6 +339,7 @@ func _ready() -> void:
         menu.camera_available = director != null
         menu.camera_changed.connect(_set_camera_effects)
         add_child(menu)
+        menu.saved_highlight_requested.connect(_open_saved_highlight)
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
         if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):
@@ -894,6 +897,7 @@ func _random_launch() -> PackedFloat64Array:
 
 func _new_battle(restart := false) -> void:
     tape.clear()
+    highlight_saved = false
     peak_dv = -1.0
     peak_time = -1.0
     for effect in skill_art:
@@ -1363,6 +1367,7 @@ func _end_battle() -> void:
         d.append(menu.profile.reward(judge.winner == 1, circuit.score))
     if tape.size() >= 4:
         d.append("P 重播本局（重播中按 C 切換鏡頭）" + ("   H 最強碰撞" if peak_time >= 0 else ""))
+        d.append("J 儲存本局精彩片段（取代舊片段，最多 8 秒）")
     result_detail.text = "\n".join(d)
     result_panel.visible = true
     _place_result_panel.call_deferred()   # after the labels resize
@@ -1495,6 +1500,18 @@ func _close_studio(apply: bool, parts: Vector3i, top: DiagnosticTop) -> void:
     _update_gauges()
 
 
+func _open_saved_highlight() -> void:
+    var clip := highlight_archive.load_latest()
+    if clip.is_empty():
+        menu.show_replay_tip("沒有可讀取的精彩片段。對戰結算時按 J 儲存。")
+        return
+    var playback := Replay.new()
+    playback.frames.assign(clip.frames)
+    playback.hz = clip.hz
+    playback.peak = clip.peak
+    playback.begin_archive(self, clip.field)
+
+
 func _unhandled_input(event: InputEvent) -> void:
     if not (event is InputEventKey) or event.echo:
         return
@@ -1502,6 +1519,11 @@ func _unhandled_input(event: InputEvent) -> void:
     if studio != null:
         if event.pressed and key == KEY_ESCAPE:
             studio._finish(false)
+        return
+    if event.pressed and not event.echo and phase == Phase.RESULT and key == KEY_J and tape.size() >= 4 and not (cup and cup.visible):
+        if not highlight_saved:
+            highlight_saved = highlight_archive.save(tape, test.physics_hz, peak_time, field)
+            result_detail.text += "\n" + ("精彩片段已儲存。回選單可觀看。" if highlight_saved else "無法儲存精彩片段。")
         return
     if event.pressed and phase == Phase.RESULT and key in [KEY_P, KEY_H] and tape.size() >= 4 and not (cup and cup.visible):
         if key == KEY_H and peak_time < 0:
