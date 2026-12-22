@@ -171,7 +171,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    7.0", 16, "ffbd80")
+    _label(banner, "競技場    /    7.2", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -295,7 +295,7 @@ func _mode(i: int) -> void:
     mode = i
     rules.text = "單人淘汰賽，每輪搶 4 分。連勝三輪奪冠。\n其他場次由電腦模擬，對戰表按 R 繼續。" if cup else RULES[i]
     if career:
-        rules.text = profile.summary() + "\n" + profile.route() + "\n" + (profile.warning if profile.warning else "勝利晉級，敗北重挑。每場結算自動存檔。")
+        rules.text = profile.summary() + "\n" + profile.route() + "\n" + profile.challenge_text() + "\n" + (profile.warning if profile.warning else "勝利晉級，敗北重挑。每場結算自動存檔。")
     for j in modes.size():
         modes[j].set_pressed_no_signal(i == j)
 

@@ -11,6 +11,61 @@ var last_slot := -1
 var warning := ""
 var blocked := false
 
+# M7.2: one challenge per rival, a star for each one met (bit = rival - 1),
+# and rivals that sharpen from the second season on.
+const CHALLENGES := ["以出界、落袋或爆裂贏得一局", "在 3 局內拿下比賽", "對手最多得 1 分",
+    "施放必殺技並贏下該局", "全場使用防禦型出賽", "以衝刺落袋得分", "完封對手（對手 0 分）"]
+const FINISHES := ["out", "pocket", "burst", "dash"]
+const STAR_XP := 20
+const STAR_COINS := 15
+var stars := 0
+
+func season() -> int:
+    return 1 + floori(wins / 7.0)
+
+func challenge() -> int:
+    return rival() - 1
+
+func star_count() -> int:
+    var n := 0
+    for i in 7:
+        if stars & (1 << i):
+            n += 1
+    return n
+
+func challenge_text() -> String:
+    var i := challenge()
+    return "挑戰：%s  %s    星章 %d/7" % [CHALLENGES[i], "★" if stars & (1 << i) else "☆", star_count()]
+
+# log: rounds played, the player's types per round, the reasons of the rounds
+# the player won, and how many of those it won after casting its skill.
+static func met(i: int, log: Dictionary, score: Vector2i) -> bool:
+    if score.x < 4 or score.x <= score.y:
+        return false
+    var finishes: Array = log.get("finishes", [])
+    var types: Array = log.get("types", [])
+    match i:
+        0:
+            return finishes.any(func(reason): return reason in FINISHES)
+        1:
+            return int(log.get("rounds", 99)) <= 3
+        2:
+            return score.y <= 1
+        3:
+            return int(log.get("skill_wins", 0)) > 0
+        4:
+            return not types.is_empty() and types.all(func(kind): return kind == 1)
+        5:
+            return "dash" in finishes
+        6:
+            return score.y == 0
+    return false
+
+# Aim error multiplier and spin bonus for this season's rivals.
+func season_boost() -> Vector2:
+    var extra := mini(season() - 1, 3)
+    return Vector2(1.0 - 0.133 * extra, 100.0 * extra)
+
 func level() -> int:
     return 1 + floori(xp / 100.0)
 
@@ -24,7 +79,7 @@ func summary() -> String:
     return "Lv.%d   XP %d/100   金幣 %d   %d 勝 %d 敗" % [level(), xp % 100, coins, wins, games - wins]
 
 func route() -> String:
-    return "第 %d 季  %d/7   對手 %s   %s場   %s" % [1 + floori(wins / 7.0), rival(),
+    return "第 %d 季  %d/7   對手 %s   %s場   %s" % [season(), rival(),
         Cup.NAMES[rival()], Venue.NAMES[wins % 3], ["入門", "標準", "挑戰"][difficulty()]]
 
 func path(slot: int) -> String:
@@ -38,7 +93,7 @@ func read_slot(slot: int) -> Dictionary:
     if parser.parse(file.get_as_text()) != OK:
         return {}
     var data = parser.data
-    if not data is Dictionary or data.get("version") not in [1.0, 2.0, 3.0, 4.0]:
+    if not data is Dictionary or data.get("version") not in [1.0, 2.0, 3.0, 4.0, 5.0]:
         return {}
     if data.version == 1:
         data.owned = 0.0
@@ -46,11 +101,13 @@ func read_slot(slot: int) -> Dictionary:
     if data.version < 3:
         for key in TASK_KEYS:
             data[key] = 0.0
-    for key in TASK_KEYS + ["games", "wins", "xp", "coins", "revision", "owned"]:
+    if data.version < 5:
+        data.stars = 0.0
+    for key in TASK_KEYS + ["games", "wins", "xp", "coins", "revision", "owned", "stars"]:
         var n = data.get(key)
         if not n is float or n < 0 or n > 1000000000 or floor(n) != n:
             return {}
-    if data.wins > data.games or data.owned >= 4194304 or data.revision < data.games:
+    if data.wins > data.games or data.owned >= 4194304 or data.revision < data.games or data.stars >= 128:
         return {}
     if data.day > 99991231 or data.daily_games > data.games or data.daily_wins > mini(data.wins, data.daily_games) or data.claimed >= 64:
         return {}
@@ -72,6 +129,7 @@ func restore() -> void:
             revision = int(data.revision)
             history = data.history
             owned = int(data.owned)
+            stars = int(data.stars)
             games = int(data.games)
             wins = int(data.wins)
             xp = int(data.xp)
@@ -90,13 +148,13 @@ func save() -> bool:
     var file := FileAccess.open(path(slot), FileAccess.WRITE)
     if not file:
         return false
-    var snapshot := {"version":4, "history":history, "revision":maxi(revision+1, games), "owned":owned, "games":games, "wins":wins, "xp":xp, "coins":coins}
+    var snapshot := {"version":5, "stars":stars, "history":history, "revision":maxi(revision+1, games), "owned":owned, "games":games, "wins":wins, "xp":xp, "coins":coins}
     for key in TASK_KEYS:
         snapshot[key] = get(key)
     file.store_string(JSON.stringify(snapshot))
     file.close()
     var data := read_slot(slot)
-    if data.is_empty() or data.history != history or data.games != games or data.wins != wins or data.xp != xp or data.coins != coins or data.owned != owned or data.revision != maxi(revision+1, games):
+    if data.is_empty() or data.history != history or data.games != games or data.wins != wins or data.xp != xp or data.coins != coins or data.owned != owned or data.stars != stars or data.revision != maxi(revision+1, games):
         return false
     for key in TASK_KEYS:
         if data[key] != get(key):
@@ -142,7 +200,7 @@ func recent(venue := -1) -> String:
                 victories += 1
     return "%d/%d  %s" % [victories, count, rate(victories, count)]
 
-func reward(won: bool, score: Vector2i) -> String:
+func reward(won: bool, score: Vector2i, log := {}) -> String:
     history.push_front([int(Time.get_date_string_from_system().replace("-", "")), wins, score.x, score.y])
     if history.size() > LIMIT:
         history.pop_back()
@@ -150,9 +208,14 @@ func reward(won: bool, score: Vector2i) -> String:
     var finale := won and rival() == 7
     var gain := 10
     var gold := 5
+    var starred := won and met(challenge(), log, score)
     if won:
         gain = 40 + 10 * difficulty() + (50 if finale else 0)
         gold = 20 + 5 * difficulty() + (50 if finale else 0)
+        if starred:
+            gain += STAR_XP
+            gold += STAR_COINS
+            stars |= 1 << challenge()
         wins += 1
     refresh_day()
     daily_games += 1
@@ -162,8 +225,9 @@ func reward(won: bool, score: Vector2i) -> String:
     xp += gain
     coins += gold
     warning = "" if save() else "存檔失敗，僅本次有效"
-    return "%s  +%d XP  +%d 金幣  Lv.%d%s  %s" % [
-        "賽季冠軍" if finale else ("晉級" if won else "再接再厲"), gain, gold, level(),
+    return "%s%s  +%d XP  +%d 金幣  Lv.%d%s  %s" % [
+        "賽季冠軍" if finale else ("晉級" if won else "再接再厲"),
+        "  ★ 挑戰達成" if starred else ("  挑戰未達成" if won else ""), gain, gold, level(),
         " 升級！" if level() > old else "", "已存檔" if warning.is_empty() else warning]
 
 const Parts := preload("res://scripts/game/workshop.gd")

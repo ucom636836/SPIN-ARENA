@@ -100,6 +100,7 @@ var field := 0
 var venue: Venue
 const Tournament := preload("res://scripts/game/tournament.gd")
 var career := false
+var career_log := {}            # M7.2: what the player did this match, for the challenge
 var credited := false
 var cup: Tournament
 var saved_cpu_type := 0
@@ -998,6 +999,8 @@ func _new_battle(restart := false) -> void:
     if fx:
         fx.reset()
     circuit.begin(restart)
+    if circuit.round_no == 1 and circuit.score == Vector2i.ZERO:
+        career_log = {"rounds": 0, "types": [], "finishes": [], "skill_wins": 0}
     for model in debris:
         model.free()
     debris.clear()
@@ -1070,6 +1073,10 @@ func _new_battle(restart := false) -> void:
         cpu_aim_deg *= Tournament.AIM[rival]
         cpu_speed = clampf(cpu_speed * Tournament.POWER[rival], SPEED_MIN, SPEED_MAX)
         cpu_rpm = clampf(cpu_rpm + Tournament.RPM[rival], RPM_MIN, RPM_MAX)
+        if career:   # M7.2: rivals sharpen from the second season
+            var boost: Vector2 = menu.profile.season_boost()
+            cpu_aim_deg *= boost.x
+            cpu_rpm = clampf(cpu_rpm + boost.y, RPM_MIN, RPM_MAX)
     PhysicsStateReset.reset(test, player, floor_body, floor_shape,
         wall_body, wall_shape, edge_body, cpu)
     for top in [player, cpu]:
@@ -1421,6 +1428,13 @@ func _end_battle() -> void:
             text = "你輸了"
     if league:
         circuit.settle(judge.winner, judge.reason)
+        if career and not career_log.is_empty():
+            career_log.rounds = circuit.round_no
+            career_log.types.append(player_type)
+            if judge.winner == 1:
+                career_log.finishes.append(judge.reason)
+                if skills.used[0]:
+                    career_log.skill_wins += 1
         if circuit.complete():
             text = "你贏得比賽" if judge.winner == 1 else second_name + " 贏得比賽"
         print("League round %d score %s rails %s" % [circuit.round_no, circuit.score, circuit.triggers])
@@ -1451,7 +1465,7 @@ func _end_battle() -> void:
         d.append("按 R 開始下一場")
     if career and circuit.complete() and not credited:
         credited = true
-        d.append(menu.profile.reward(judge.winner == 1, circuit.score))
+        d.append(menu.profile.reward(judge.winner == 1, circuit.score, career_log))
     if tape.size() >= 4:
         d.append("P 重播本局（重播中按 C 切換鏡頭）" + ("   H 最強碰撞" if peak_time >= 0 else ""))
         d.append("J 儲存本局精彩片段（取代舊片段，最多 8 秒）")

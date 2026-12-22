@@ -20,6 +20,7 @@ func run() -> void:
         var winner := 2 if i == 0 else 1
         game._launch()
         game.circuit.score = Vector2i(3, 3)
+        game.circuit.round_no = 7   # a long match by fall meets no M7.2 challenge
         game.judge._finish(winner, "fall", 0.1, 96)
         game._end_battle()
         game._end_battle()
