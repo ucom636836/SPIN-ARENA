@@ -30,18 +30,20 @@ texture_format/s3tc_bptc=true
 """
 
 # M6.8: the release build of the C++ contact solver (SpinNative) ships with
-# the game; the debug build and static libraries stay behind.
+# the game. The editor that imports and exports the project loads the debug
+# build, so it is staged too; the release export copies only the release DLL.
 NATIVE = ("spin_native.gdextension", "spin_native.windows.template_release.x86_64.dll")
+EDITOR_NATIVE = "spin_native.windows.template_debug.x86_64.dll"
 
 def _skip(directory, names):
     skipped = set(shutil.ignore_patterns(
         ".godot", "override.cfg", "*.py", "*.md", "__pycache__", "*.log")(directory, names))
     if Path(directory).name == "bin":
-        skipped |= {n for n in names if n not in NATIVE}
+        skipped |= {n for n in names if n not in NATIVE and n != EDITOR_NATIVE}
     return skipped
 
 def stage(target):
-    for name in NATIVE:
+    for name in (*NATIVE, EDITOR_NATIVE):
         if not (SOURCE / "bin" / name).is_file():
             raise FileNotFoundError("Missing m03b/bin/" + name)
     shutil.copytree(SOURCE, target, ignore=_skip)
@@ -114,6 +116,8 @@ def build(work, output):
         raise RuntimeError("Packaged game did not load the C++ contact solver")
     if not (output / NATIVE[1]).is_file():
         raise RuntimeError("Missing " + NATIVE[1] + " next to the game")
+    if (output / EDITOR_NATIVE).exists():
+        raise RuntimeError("The debug DLL must not ship with the game")
     for file in ["LICENSE.txt", "COPYRIGHT.txt"]:
         url = f"https://raw.githubusercontent.com/godotengine/godot/{VERSION}/{file}"
         urllib.request.urlretrieve(url, output / ("Godot-" + file))
