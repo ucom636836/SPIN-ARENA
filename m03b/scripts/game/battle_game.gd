@@ -16,6 +16,7 @@ extends Node3D
 # Command line (after "--"):
 #   player_top=standard|low|high|stamina    cpu_top=standard|low|high|stamina
 #   seed=<n>       CPU seed of the first battle (default 1)
+#   level=0|1|2    CPU level (入門, 標準, 挑戰; default 1)
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
 #   battles=<n>    with autoplay: battles to run, then quit (default 1)
@@ -297,6 +298,8 @@ func _ready() -> void:
     _no_fx = args.has("no_fx")
     tactics = not args.has("legacy_cpu")
     _autoplay_skills = args.has("skills")
+    if args.has("level"):            # autoplay comparisons by CPU level
+        difficulty = clampi(int(args["level"]), 0, 2)
     if not autoplay and not _benchmark:
         camera_preferences.load_settings()
         # Headless runs (tests) keep the defaults so a player's settings cannot change them.

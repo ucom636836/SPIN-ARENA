@@ -10,13 +10,15 @@ const LABELS := ["均衡", "守中", "強攻", "閃避"]
 const FALLBACK_S := 10.0      # cast anyway after this long
 const POCKET_R := 0.125       # four-point arena: pockets start here (circuit.gd)
 
-# Launch envelopes, as fractions of the CPU speed range drawn for the seed.
+# Launch envelopes. Speeds scale with the CPU speed range (min, max); with the
+# default 0.5-1.2 m/s they are attack 0.9-1.3, defense 0.45-0.7, stamina 0.35-0.55.
 const ATTACK_AIM := 0.6
-const ATTACK_SPEED := Vector2(0.9, 1.3)
-const DEFENSE_SPEED := Vector2(0.45, 0.7)
+const ATTACK_SPEED := Vector2(0.75, 1.3 / 1.2)      # x range max
+const DEFENSE_SPEED := Vector2(0.9, 1.4)            # x range min
 const DEFENSE_RPM := 300.0
 const STAMINA_ANGLE := Vector2(20.0, 35.0)
-const STAMINA_SPEED := Vector2(0.35, 0.55)
+const STAMINA_SPEED := Vector2(0.7, 1.1)            # x range min
+const SPEED_FLOOR := 0.3                            # battle_game SPEED_MIN
 const STAMINA_RPM := 400.0
 
 
@@ -31,16 +33,17 @@ static func launch(role: int, pick: PackedFloat64Array, limits: PackedFloat64Arr
     var u := clampf(inverse_lerp(limits[0], limits[1], speed), 0.0, 1.0) if limits[1] > limits[0] else 0.5
     match role:
         1:
-            speed = lerpf(DEFENSE_SPEED.x, DEFENSE_SPEED.y, u)
+            speed = lerpf(DEFENSE_SPEED.x, DEFENSE_SPEED.y, u) * limits[0]
             rpm += DEFENSE_RPM
         2:
             aim *= ATTACK_AIM
-            speed = lerpf(ATTACK_SPEED.x, ATTACK_SPEED.y, u)
+            speed = lerpf(ATTACK_SPEED.x, ATTACK_SPEED.y, u) * limits[1]
         3:
             var side := -1.0 if aim < 0.0 else 1.0
             aim = side * lerpf(STAMINA_ANGLE.x, STAMINA_ANGLE.y, absf(pick[0]) / spread)
-            speed = lerpf(STAMINA_SPEED.x, STAMINA_SPEED.y, u)
+            speed = lerpf(STAMINA_SPEED.x, STAMINA_SPEED.y, u) * limits[0]
             rpm += STAMINA_RPM
+    speed = maxf(speed, SPEED_FLOOR)
     rpm = clampf(roundf(rpm / 100.0) * 100.0, rpm_limits.x, rpm_limits.y)
     return PackedFloat64Array([aim, speed, rpm])
 
