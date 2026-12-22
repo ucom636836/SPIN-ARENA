@@ -121,7 +121,12 @@ var studio_layer: CanvasLayer
 const TOP_IDS := ["standard", "low", "high", "stamina"]
 const TOP_NAMES := ["平衡型", "防禦型", "攻擊型", "耐久型"]
 const TRAITS := ["標準盤", "低配重", "高配重", "低風阻"]
-const WEIGHT_CENTRES := [0.0, 0.010, 0.026]
+# M7.5: weight heights moved to where the parts model fares best (M7_5.md).
+const WEIGHT_CENTRES := [0.0, 0.014, 0.022]
+# M7.5: the parts-model presets carry about 18% less spin inertia than the
+# uniform ones, so their launcher spins them faster (a launcher rule, not a
+# change to the physics). Custom workshop builds get no bonus.
+const LAUNCH_RPM_BONUS := [0.0, 0.15, 0.15, 0.0]
 var player_type := 0
 var cpu_type := 0
 
@@ -378,6 +383,13 @@ func _tactic_label() -> String:
 
 
 # M7.0: whether side i casts its charged skill without a key press.
+# Factor on the chosen launch RPM for this top's preset (M7.5).
+func launch_gain(top: DiagnosticTop) -> float:
+    if workshops[top].active:
+        return 1.0
+    return 1.0 + LAUNCH_RPM_BONUS[player_type if top == player else cpu_type]
+
+
 func skill_auto(i: int, t: float) -> bool:
     if t < 1.0:
         return false
@@ -771,8 +783,9 @@ func _update_gauges() -> void:
         g.rpm.visible = not picking
         g.tilt.visible = not picking
         if picking:
-            g.text.text = "%s · %.2f mm · [%s] 切換" % [
-                "自訂" if w.active else TRAITS[index], top.center_of_mass.y * 1000.0, "Q" if top == player else "E"]
+            var bonus := "" if w.active or LAUNCH_RPM_BONUS[index] == 0.0 else " · 轉速 +%d%%" % roundi(LAUNCH_RPM_BONUS[index] * 100)
+            g.text.text = "%s · %.2f mm%s · [%s] 切換" % [
+                "自訂" if w.active else TRAITS[index], top.center_of_mass.y * 1000.0, bonus, "Q" if top == player else "E"]
             for i in TOP_IDS.size():
                 g.picker.get_child(i).set_pressed_no_signal(not w.active and index == i)
             continue
@@ -1218,11 +1231,11 @@ func _launch() -> void:
     var cpu_dir := Vector3(cos(deg_to_rad(cpu_aim_deg)), 0.0, -sin(deg_to_rad(cpu_aim_deg)))
     test.launch_offset_m = Vector2(START_RADIUS, 0.0)
     test.launch_tilt_deg = LAUNCH_TILT_DEG
-    test.launch_rpm = spin_rpm
+    test.launch_rpm = spin_rpm * launch_gain(player)
     test.launch_linear_velocity = dir * player_speed
     test.top2_launch_offset_m = Vector2(-START_RADIUS, 0.0)
     test.top2_launch_tilt_deg = -LAUNCH_TILT_DEG
-    test.top2_launch_rpm = cpu_rpm
+    test.top2_launch_rpm = cpu_rpm * launch_gain(cpu)
     test.top2_launch_linear_velocity = cpu_dir * cpu_speed
     for top in [player, cpu]:
         var w: Workshop = workshops[top]

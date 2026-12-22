@@ -171,7 +171,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    7.4", 16, "ffbd80")
+    _label(banner, "競技場    /    7.5", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)

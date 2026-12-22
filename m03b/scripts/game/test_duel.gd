@@ -85,7 +85,8 @@ func run() -> void:
         await process_frame
     key(KEY_ENTER, false)
     check(game.phase == game.Phase.BATTLE and game.player_speed < game.cpu_speed, "independent power")
-    check(game.test.launch_rpm == 1600 and game.test.top2_launch_rpm == 1400, "both applied")
+    # M7.5: attack and defense presets launch 15% faster.
+    check(is_equal_approx(game.test.launch_rpm, 1600 * 1.15) and is_equal_approx(game.test.top2_launch_rpm, 1400 * 1.15), "both applied")
     tap(KEY_R)
     check(not game.pending_launch and game.locked == [false, false], "retry")
     game._select_type(game.player, 0)
