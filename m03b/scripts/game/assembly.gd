@@ -1,49 +1,267 @@
 extends Node3D
 
-# All lengths in metres. Visual meshes have no collision layers.
+# M7.4: the three parts drawn after the design sheets in docs/art/parts.
+# All lengths in metres. Visual meshes only: no collision, and the physics
+# never reads them (mass, inertia and contact come from workshop.gd).
+
+const Finish := preload("res://scripts/game/top_finish.gd")
+
+# Caps A01-A08: wing family, main colour, accent stripes, underside.
+const CAP_FAMILY := ["hook", "bolt", "block", "knob", "swirl", "crescent", "diamond", "hook"]
+const CAP_MAIN := ["e8642c", "d6a63c", "5fc2a2", "2e98bb", "c9cfd8", "a58fd0", "c9a248", "c63462"]
+const CAP_ACCENT := ["a9232c", "f2d27a", "c3cad1", "cfd5db", "9cc8e6", "d9dbe4", "4d2b8f", "bfc3cb"]
+# Share of each wing's period that the wing covers, as on the sheets.
+const CAP_FILL := {"hook": 0.86, "bolt": 0.92, "block": 0.62, "knob": 0.52, "swirl": 0.8, "crescent": 0.72, "diamond": 0.34}
+const CAP_UNDER := ["8a1f22", "8e6b1f", "3e8c76", "2b3d8f", "8fb6d6", "6b4fa0", "3a1f70", "8a1838"]
+const EMBLEM := "res://art/emblems/A%02d.png"
+# Locks B01-B06: hooked ramps or square blocks round the ring.
+const LOCK_HOOK := [true, true, false, false, true, false]
+const STEEL := "c3cbd4"
+const GUNMETAL := "7f8892"
+const CAP_Y := 0.018          # cap above the body, as before M7.4
+const TIP_Y := 0.005          # the tip's lowest point ends 5 mm below this
+
+static var _meshes := {}
+static var _materials := {}
+
 var pieces: Array[Node3D] = []
 var motion: Tween
 
 
-func _metal(color: Color, roughness := 0.28) -> StandardMaterial3D:
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = color
-    preload("res://scripts/game/top_finish.gd").polish(mat, 0.63, roughness)
-    mat.emission_enabled = true
-    mat.emission = color * 0.13
-    return mat
+# ---------- materials and meshes, shared by every assembly ----------
+
+static func _material(hex: String, metal := 0.6, grain := 0.3, glow := 0.1) -> StandardMaterial3D:
+    var key := "%s/%s/%s/%s" % [hex, metal, grain, glow]
+    if not _materials.has(key):
+        var mat := StandardMaterial3D.new()
+        mat.albedo_color = Color(hex)
+        Finish.polish(mat, metal, grain)
+        mat.emission_enabled = glow > 0
+        mat.emission = Color(hex) * glow
+        _materials[key] = mat
+    return _materials[key]
 
 
-func _mesh(parent: Node3D, shape: Mesh, material: Material, y: float) -> MeshInstance3D:
+static func _emblem_material(cap: int) -> StandardMaterial3D:
+    var key := "emblem%d" % cap
+    if not _materials.has(key):
+        var mat := StandardMaterial3D.new()
+        mat.albedo_texture = load(EMBLEM % (cap + 1))
+        mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+        mat.alpha_scissor_threshold = 0.5
+        mat.roughness = 0.35
+        mat.clearcoat_enabled = true
+        mat.clearcoat = 0.6
+        mat.emission_enabled = true
+        mat.emission_texture = mat.albedo_texture
+        mat.emission_energy_multiplier = 0.18
+        _materials[key] = mat
+    return _materials[key]
+
+
+# Godot treats clockwise faces as front faces: emit each triangle so that
+# its front faces 'want', with a flat normal.
+static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, want: Vector3) -> void:
+    var front := -(b - a).cross(c - a)
+    if front.length_squared() < 1e-20:
+        return
+    if front.dot(want) < 0:
+        var t := b
+        b = c
+        c = t
+        front = -front
+    st.set_normal(front.normalized())
+    for v in [a, b, c]:
+        st.add_vertex(v)
+
+
+static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, want: Vector3) -> void:
+    _tri(st, a, b, c, want)
+    _tri(st, a, c, d, want)
+
+
+static func _area(outline: PackedVector2Array) -> float:
+    var s := 0.0
+    for i in outline.size():
+        var p := outline[i]
+        var q := outline[(i + 1) % outline.size()]
+        s += p.x * q.y - q.x * p.y
+    return s * 0.5
+
+
+# A flat-shaded prism: the outline (x outward, y sideways) between y0 and y1.
+static func _prism(key: String, outline: PackedVector2Array, y0: float, y1: float) -> ArrayMesh:
+    if _meshes.has(key):
+        return _meshes[key]
+    var st := SurfaceTool.new()
+    st.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var tris := Geometry2D.triangulate_polygon(outline)
+    for k in range(0, tris.size(), 3):
+        var p := [outline[tris[k]], outline[tris[k + 1]], outline[tris[k + 2]]]
+        _tri(st, Vector3(p[0].x, y1, p[0].y), Vector3(p[1].x, y1, p[1].y), Vector3(p[2].x, y1, p[2].y), Vector3.UP)
+        _tri(st, Vector3(p[0].x, y0, p[0].y), Vector3(p[1].x, y0, p[1].y), Vector3(p[2].x, y0, p[2].y), Vector3.DOWN)
+    var ccw := _area(outline) > 0
+    for i in outline.size():
+        var p := outline[i]
+        var q := outline[(i + 1) % outline.size()]
+        var e := q - p
+        var out := Vector2(e.y, -e.x) if ccw else Vector2(-e.y, e.x)
+        _quad(st, Vector3(p.x, y0, p.y), Vector3(q.x, y0, q.y), Vector3(q.x, y1, q.y), Vector3(p.x, y1, p.y),
+            Vector3(out.x, 0, out.y))
+    _meshes[key] = st.commit()
+    return _meshes[key]
+
+
+# A ring from r_in out to a lugged rim: 'lugs' bumps of 'extra' metres over
+# 'base', each 'frac' of its period wide; hooked lugs ramp up then drop.
+static func _ring(key: String, r_in: float, base: float, lugs: int, extra: float, frac: float,
+        hook: bool, y0: float, y1: float) -> ArrayMesh:
+    if _meshes.has(key):
+        return _meshes[key]
+    var st := SurfaceTool.new()
+    st.begin(Mesh.PRIMITIVE_TRIANGLES)
+    var n := maxi(48, lugs * 24)
+    var rim := PackedVector2Array()
+    for i in n:
+        var t := TAU * i / n
+        var r := base
+        if lugs > 0:
+            var phase := fposmod(t * lugs / TAU, 1.0)
+            if phase < frac:
+                var u := phase / frac
+                r += extra * (u if hook else smoothstep(0.0, 0.15, u) * smoothstep(1.0, 0.85, u))
+        rim.append(Vector2(cos(t), sin(t)) * r)
+    for i in n:
+        var t0 := TAU * i / n
+        var t1 := TAU * (i + 1) / n
+        var a := rim[i]
+        var b := rim[(i + 1) % n]
+        var c := Vector2(cos(t1), sin(t1)) * r_in
+        var d := Vector2(cos(t0), sin(t0)) * r_in
+        for y in [y0, y1]:
+            _quad(st, Vector3(d.x, y, d.y), Vector3(a.x, y, a.y), Vector3(b.x, y, b.y), Vector3(c.x, y, c.y),
+                Vector3.UP if y == y1 else Vector3.DOWN)
+        var e := b - a
+        _quad(st, Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y), Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y),
+            Vector3(e.y, 0, -e.x))
+        var mid := (c + d) * 0.5
+        _quad(st, Vector3(d.x, y0, d.y), Vector3(c.x, y0, c.y), Vector3(c.x, y1, c.y), Vector3(d.x, y1, d.y),
+            Vector3(-mid.x, 0, -mid.y))
+    _meshes[key] = st.commit()
+    return _meshes[key]
+
+
+static func _cylinder(top: float, bottom: float, h: float, sides := 32) -> CylinderMesh:
+    var key := "cyl/%s/%s/%s/%d" % [top, bottom, h, sides]
+    if not _meshes.has(key):
+        var shape := CylinderMesh.new()
+        shape.top_radius = top
+        shape.bottom_radius = bottom
+        shape.height = h
+        shape.radial_segments = sides
+        shape.rings = 1
+        _meshes[key] = shape
+    return _meshes[key]
+
+
+# A curved blade along an arc, from r0 to r1 while turning 'sweep' radians,
+# 'w0' wide at the root and 'w1' at the tip.
+static func _blade(r0: float, r1: float, sweep: float, w0: float, w1: float) -> PackedVector2Array:
+    var left := PackedVector2Array()
+    var right := PackedVector2Array()
+    for i in 9:
+        var s := i / 8.0
+        var r := lerpf(r0, r1, s)
+        var a := sweep * s * s
+        var centre := Vector2(cos(a), sin(a)) * r
+        var across := Vector2(-sin(a), cos(a)) * lerpf(w0, w1, s) * 0.5
+        left.append(centre + across)
+        right.append(centre - across)
+    right.reverse()
+    return left + right
+
+
+static func wing_outline(family: String) -> PackedVector2Array:
+    match family:
+        "hook":
+            return PackedVector2Array([Vector2(0.0125, -0.0030), Vector2(0.0205, -0.0044), Vector2(0.0243, -0.0006),
+                Vector2(0.0214, 0.0004), Vector2(0.0230, 0.0030), Vector2(0.0174, 0.0022), Vector2(0.0130, 0.0040)])
+        "bolt":
+            return PackedVector2Array([Vector2(0.0120, -0.0060), Vector2(0.0195, -0.0085), Vector2(0.0245, -0.0020),
+                Vector2(0.0205, -0.0008), Vector2(0.0238, 0.0062), Vector2(0.0168, 0.0030), Vector2(0.0125, 0.0068)])
+        "block":
+            return PackedVector2Array([Vector2(0.0155, -0.0042), Vector2(0.0233, -0.0050), Vector2(0.0245, -0.0018),
+                Vector2(0.0245, 0.0018), Vector2(0.0233, 0.0050), Vector2(0.0155, 0.0042)])
+        "knob":
+            return PackedVector2Array([Vector2(0.0165, -0.0036), Vector2(0.0214, -0.0037), Vector2(0.0245, -0.0015),
+                Vector2(0.0245, 0.0015), Vector2(0.0214, 0.0037), Vector2(0.0165, 0.0036)])
+        "swirl":
+            return _blade(0.0125, 0.0242, 0.62, 0.0050, 0.0016)
+        "crescent":
+            return _blade(0.0140, 0.0244, 0.48, 0.0034, 0.0008)
+        "diamond":
+            return PackedVector2Array([Vector2(0.0100, 0.0), Vector2(0.0172, -0.0036), Vector2(0.0248, 0.0), Vector2(0.0172, 0.0036)])
+    return PackedVector2Array()
+
+
+# Spread an outline round the axis so it covers 'fill' of its 2*PI/count
+# period, bending it along the circle (edges are split first to stay smooth).
+static func widen(outline: PackedVector2Array, count: int, fill: float) -> PackedVector2Array:
+    return bend(outline, spread(outline, count, fill))
+
+
+static func spread(outline: PackedVector2Array, count: int, fill: float) -> float:
+    var low := INF
+    var high := -INF
+    for p in _dense(outline):
+        low = minf(low, p.angle())
+        high = maxf(high, p.angle())
+    return clampf(fill * TAU / count / maxf(high - low, 0.01), 0.5, 4.0)
+
+
+static func bend(outline: PackedVector2Array, k: float) -> PackedVector2Array:
+    var out := PackedVector2Array()
+    for p in _dense(outline):
+        out.append(Vector2.from_angle(p.angle() * k) * p.length())
+    return out
+
+
+static func _dense(outline: PackedVector2Array) -> PackedVector2Array:
+    var dense := PackedVector2Array()
+    for i in outline.size():
+        var p := outline[i]
+        var q := outline[(i + 1) % outline.size()]
+        var steps := maxi(1, ceili(p.distance_to(q) / 0.0015))
+        for s in steps:
+            dense.append(p.lerp(q, float(s) / steps))
+    return dense
+
+
+
+static func _shrink(outline: PackedVector2Array, k: float) -> PackedVector2Array:
+    var centre := Vector2.ZERO
+    for p in outline:
+        centre += p
+    centre /= outline.size()
+    var out := PackedVector2Array()
+    for p in outline:
+        out.append(centre + (p - centre) * k)
+    return out
+
+
+# ---------- building ----------
+
+func _put(parent: Node3D, shape: Mesh, mat: Material, y := 0.0, turn := 0.0, at := Vector3.ZERO) -> MeshInstance3D:
     var node := MeshInstance3D.new()
     node.mesh = shape
-    node.material_override = material
-    node.position.y = y
+    node.material_override = mat
+    node.rotation.y = turn
+    node.position = at.rotated(Vector3.UP, turn) + Vector3(0, y, 0)
     parent.add_child(node)
     return node
 
 
-func _disc(parent: Node3D, upper: float, lower: float, h: float, y: float,
-        mat: Material, sides := 48) -> void:
-    var disc := CylinderMesh.new()
-    disc.top_radius = upper
-    disc.bottom_radius = lower
-    disc.height = h
-    disc.radial_segments = sides
-    _mesh(parent, disc, mat, y)
-
-
-func _teeth(parent: Node3D, count: int, radius: float, y: float, skew: float,
-        size: Vector3, mat: Material) -> void:
-    var shape := BoxMesh.new()
-    shape.size = size
-    for i in count:
-        var tooth := _mesh(parent, shape, mat, y)
-        tooth.rotation.y = TAU * i / count
-        tooth.position += tooth.basis.x * radius
-        tooth.rotation.y += skew
-
-
+# 'enamel' is kept for callers; the cap's own colours come from CAP_MAIN.
 func build(parts: Vector3i, height: float, spokes: int, blades: int,
         enamel: Color, team: Color) -> void:
     if motion != null:
@@ -51,43 +269,113 @@ func build(parts: Vector3i, height: float, spokes: int, blades: int,
     for child in pieces:
         child.free()
     pieces.clear()
-    for y in [0.018, height, 0.005]:
+    # The cap always sits on top; a high lock is drawn just below it (its
+    # mass height is the physics', not the picture's).
+    for y in [CAP_Y, minf(height, CAP_Y - 0.0048), TIP_Y]:
         var group := Node3D.new()
         add_child(group)
         group.position.y = y
         pieces.append(group)
-    var steel := _metal(Color("c4d6ea"))
-    var dark := _metal(Color("354968"), 0.4)
-    var gold := _metal(Color("ffb64c"))
-    var paint := _metal(enamel, 0.21)
-    paint.metallic = 0.32
-    var cap := pieces[0]
-    _disc(cap, 0.022, 0.024, 0.003, -0.002, dark)
-    _disc(cap, 0.020, 0.022, 0.004, 0.001, _metal(team))
-    var twist: float = [0.48, -0.52, 0.12, 0.0, -0.18, 0.20, 0.33, -0.32][parts.x]
-    _teeth(cap, spokes, 0.018, 0.0004, twist, Vector3(0.012, 0.006, 0.008), steel)
-    _teeth(cap, spokes, 0.014, 0.0034, twist, Vector3(0.014, 0.0013, 0.0045), paint)
-    _disc(cap, 0.008, 0.009, 0.0015, 0.0032, dark, 8)
-    _disc(cap, 0.005, 0.006, 0.001, 0.0042, paint, spokes + 3)
-    _disc(cap, 0.0022, 0.0027, 0.0008, 0.0049, gold, 6)
-    var lock := pieces[1]
-    _disc(lock, 0.016, 0.017, 0.0025, 0.0, gold)
-    _teeth(lock, blades, 0.017, 0, 0.16, Vector3(0.005, 0.003, 0.005), dark)
-    _disc(lock, 0.007, 0.008, 0.0008, 0.0014, steel, blades + 3)
-    var tip := pieces[2]
-    var width: float = [3.2, 3.6, 4.2, 1.5, 1.0, 2.5, 4.5, 0.45][parts.z] * 0.001
-    _disc(tip, 0.0024, 0.0024, 0.009, 0.0045, steel)
-    _disc(tip, 0.004, width, 0.004, -0.002, dark, 12 + parts.z)
-    if parts.z == 5:
-        var ball := SphereMesh.new()
-        ball.radius = width
-        ball.height = width * 2
-        _mesh(tip, ball, steel, -0.0025)
-    else:
-        _disc(tip, width, width * 0.85, 0.001, -0.0045, gold)
-    if parts.z == 1 or parts.z == 6:
-        _teeth(tip, 12, width, -0.002, 0, Vector3(0.0015, 0.002, 0.001), steel)
+    _build_cap(pieces[0], parts.x, spokes, team)
+    _build_lock(pieces[1], parts.y, blades, pieces[1].position.y)
+    _build_tip(pieces[2], parts.z)
     visible = true
+
+
+func _build_cap(cap: Node3D, i: int, spokes: int, team: Color) -> void:
+    var main := _material(CAP_MAIN[i], 0.55, 0.26, 0.12)
+    var accent := _material(CAP_ACCENT[i], 0.7, 0.24, 0.1)
+    var under := _material(CAP_UNDER[i], 0.5, 0.34, 0.08)
+    var band := _material(team.to_html(false), 0.3, 0.3, 0.55)
+    _put(cap, _cylinder(0.0190, 0.0185, 0.0030), under, -0.0025)
+    _put(cap, _ring("teamband", 0.0168, 0.0192, 0, 0, 0, false, -0.0036, -0.0020), band)
+    _put(cap, _ring("caprim", 0.0122, 0.0166, 0, 0, 0, false, -0.0005, 0.0028), main)
+    _put(cap, _cylinder(0.0108, 0.0110, 0.0030), _material(CAP_UNDER[i], 0.5, 0.3, 0.05), 0.0015)
+    var family: String = CAP_FAMILY[i]
+    var shape := wing_outline(family)
+    var arc := spread(shape, spokes, CAP_FILL[family])
+    var outline := bend(shape, arc)
+    var tag := "%s/%d" % [family, spokes]
+    var wing := _prism("wing/" + tag, outline, -0.0006, 0.0030)
+    var stripe := _prism("stripe/" + tag, bend(_shrink(shape, 0.62), arc), 0.0030, 0.0040)
+    if family == "diamond":   # A07: purple hooks under the gold diamonds
+        var hook := _prism("under/%d" % spokes, widen(wing_outline("hook"), spokes, 0.6), -0.0010, 0.0022)
+        for k in spokes:
+            _put(cap, hook, accent, 0, TAU * (k + 0.5) / spokes)
+    for k in spokes:
+        var turn := TAU * k / spokes
+        _put(cap, wing, main, 0, turn)
+        _put(cap, stripe, accent, 0, turn)
+    # Three clamps round the emblem, one at the front as on every sheet.
+    var clamp := _prism("clamp", PackedVector2Array([Vector2(0.0084, -0.0021), Vector2(0.0132, -0.0026),
+        Vector2(0.0140, 0.0), Vector2(0.0132, 0.0026), Vector2(0.0084, 0.0021)]), 0.0028, 0.0054)
+    var light := _material(Color(CAP_MAIN[i]).lightened(0.18).to_html(false), 0.55, 0.24, 0.12)
+    for k in 3:
+        _put(cap, clamp, light, 0, PI * 0.5 + TAU * k / 3)
+    _put(cap, _ring("emblemrim", 0.0080, 0.0098, 0, 0, 0, false, 0.0030, 0.0046), band)
+    var face := PlaneMesh.new()
+    face.size = Vector2(0.0164, 0.0164)
+    _put(cap, face, _emblem_material(i), 0.0047)
+
+
+func _build_lock(lock: Node3D, i: int, blades: int, height: float) -> void:
+    var steel := _material(STEEL, 0.85, 0.22, 0.06)
+    var dark := _material(GUNMETAL, 0.8, 0.3, 0.04)
+    var hook: bool = LOCK_HOOK[i]
+    _put(lock, _ring("lock/%d/%d" % [blades, int(hook)], 0.0075, 0.0158, blades, 0.0042,
+        0.55 if hook else 0.30, hook, -0.0016, 0.0016), steel)
+    _put(lock, _ring("lockcollar", 0.0074, 0.0097, 0, 0, 0, false, 0.0016, 0.0030), dark)
+    var post := BoxMesh.new()
+    post.size = Vector3(0.0016, 0.0022, 0.0034)
+    for k in 4:
+        _put(lock, post, steel, 0.0038, TAU * k / 4, Vector3(0.0086, 0, 0))
+    # A high lock stands on a core down to the tip's collar.
+    var drop := height - (TIP_Y + 0.0045)
+    if drop > 0.002:
+        _put(lock, _cylinder(0.0066, 0.0066, drop, 24), dark, -0.0016 - drop * 0.5)
+
+
+func _build_tip(tip: Node3D, i: int) -> void:
+    var steel := _material(STEEL, 0.85, 0.22, 0.06)
+    var dark := _material(GUNMETAL, 0.8, 0.3, 0.04)
+    _put(tip, _ring("tipcollar", 0.0052, 0.0088, 0, 0, 0, false, 0.0025, 0.0040), steel)
+    _put(tip, _cylinder(0.0068, 0.0046, 0.0040), dark, 0.0005)
+    var rib := BoxMesh.new()
+    rib.size = Vector3(0.0012, 0.0036, 0.0014)
+    for k in 10:
+        _put(tip, rib, steel, 0.0006, TAU * k / 10, Vector3(0.0058, 0, 0))
+    if i != 4:   # every tip but the cone narrows to a neck
+        _put(tip, _cylinder(0.0028, 0.0026, 0.0020), steel, -0.0025)
+    match i:
+        0:   # flat
+            _put(tip, _cylinder(0.0032, 0.0032, 0.0012), steel, -0.0044)
+        1:   # gear flat
+            _put(tip, _cylinder(0.0034, 0.0034, 0.0012), steel, -0.0044)
+            var tooth := BoxMesh.new()
+            tooth.size = Vector3(0.0010, 0.0012, 0.0008)
+            for k in 16:
+                _put(tip, tooth, dark, -0.0044, TAU * k / 16, Vector3(0.0036, 0, 0))
+        2:   # wide flat
+            _put(tip, _cylinder(0.0046, 0.0046, 0.0012), steel, -0.0044)
+        3:   # jumping spikes
+            _put(tip, _cylinder(0.0030, 0.0030, 0.0008), steel, -0.0036)
+            var spike := _cylinder(0.0006, 0.0, 0.0012, 8)
+            _put(tip, spike, steel, -0.0044)
+            for k in 8:
+                _put(tip, spike, steel, -0.0044, TAU * k / 8, Vector3(0.0021, 0, 0))
+        4:   # cone
+            _put(tip, _cylinder(0.0040, 0.0001, 0.0045), steel, -0.00275)
+        5:   # ball
+            var ball := SphereMesh.new()
+            ball.radius = 0.0026
+            ball.height = 0.0052
+            _put(tip, ball, steel, -0.0024)
+        6:   # thin wide disc with a small flat centre
+            _put(tip, _cylinder(0.0070, 0.0068, 0.0006, 48), steel, -0.0033)
+            _put(tip, _cylinder(0.0016, 0.0016, 0.0014), dark, -0.0043)
+        7:   # fine spike
+            _put(tip, _cylinder(0.0024, 0.0010, 0.0010), steel, -0.0040)
+            _put(tip, _cylinder(0.0008, 0.0, 0.0006, 12), steel, -0.0047)
 
 
 func assemble() -> void:

@@ -173,15 +173,13 @@ func _select_type(top: DiagnosticTop, index: int) -> void:
 func _apply_type(top: DiagnosticTop, index: int) -> void:
     workshops[top].preset(index)
     top.arena_floor_friction = PhysicsStateReset.effective_friction(test) * Venue.GRIP[field]
-    var patterns := top.get_node("Patterns")
-    patterns.show()
-    for i in TOP_IDS.size():
-        patterns.get_child(i).visible = i == index
+    top.get_node("Patterns").hide()   # M7.4: the preset's assembly is the model
     top.air_drag_coefficient = test.air_drag_coefficient * (0.75 if index == 3 else 1.0)
     if index == 0 or index == 3:
         top.configure_mass(test.mass_model, test.com_height_m)
     else:
         top.configure_mass("parts", DiagnosticTop.parts_com_y(WEIGHT_CENTRES[index]))
+    top._weight_visual.hide()
 
 
 enum Phase { AIM, BATTLE, RESULT }

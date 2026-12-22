@@ -121,7 +121,7 @@ def build(work, output):
     for file in ["LICENSE.txt", "COPYRIGHT.txt"]:
         url = f"https://raw.githubusercontent.com/godotengine/godot/{VERSION}/{file}"
         urllib.request.urlretrieve(url, output / ("Godot-" + file))
-    shutil.copyfile(Path(__file__).with_name("M7_3.md"), output / "README.txt")
+    shutil.copyfile(Path(__file__).with_name("M7_4.md"), output / "README.txt")
     manifest = []
     for f in sorted(output.iterdir()):
         if f.is_file():
@@ -133,4 +133,4 @@ if __name__ == "__main__":
         stage(Path(sys.argv[2]).resolve())
     else:
         with tempfile.TemporaryDirectory() as directory:
-            build(Path(directory), Path.cwd() / "SPIN-ARENA-M7.3-Win64")
+            build(Path(directory), Path.cwd() / "SPIN-ARENA-M7.4-Win64")

@@ -57,6 +57,9 @@ func run() -> void:
         game._new_battle()
         assert(game.debris.is_empty() and game.player.visible and game.cpu.visible)
     game._select_type(game.player, 0)
-    assert(game.workshops[game.player].body.visible)
+    # M7.4: a preset is drawn as its parts too, not as the plain body.
+    var shop = game.workshops[game.player]
+    assert(not shop.active and not shop.body.visible and shop.preview.visible)
+    assert(shop.parts == shop.PRESETS[0] and shop.preview.pieces.size() == 3)
     print("BURST PASS")
     quit()

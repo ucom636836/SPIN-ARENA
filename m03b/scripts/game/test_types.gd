@@ -19,8 +19,11 @@ func run():
     for i in [1, 2, 3, 0]:
         picker.get_child(i).pressed.emit()
         assert(game.player_type == i and game.cpu_type == 0)
+        # M7.4: each type is drawn as its preset's parts, not as body patterns.
+        var shop = game.workshops[game.player]
+        assert(not game.player.get_node("Patterns").visible and not shop.body.visible)
+        assert(shop.preview.visible and shop.parts == shop.PRESETS[i])
         for j in 4:
-            assert(game.player.get_node("Patterns").get_child(j).visible == (i == j))
             assert(picker.get_child(j).button_pressed == (i == j))
         assert(game.player.air_drag_coefficient == game.test.air_drag_coefficient * (0.75 if i == 3 else 1.0))
     press(game, KEY_Q)

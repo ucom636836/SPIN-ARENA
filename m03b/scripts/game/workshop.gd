@@ -88,11 +88,11 @@ func _init(top: DiagnosticTop, box: VBoxContainer, callback: Callable) -> void:
     panel.add_child(stats)
 
 
+# M7.4: a preset is drawn as its own assembly too; only apply() changes the physics.
 func preset(index: int) -> void:
     active = false
-    preview.visible = false
-    body.show()
     parts = PRESETS[index]
+    _show_model()
     stats.text = "點選任一零件套用自訂組合"
     for i in 3:
         selectors[i].select(parts[i])
@@ -112,6 +112,10 @@ func apply(top: DiagnosticTop, selection: Vector3i) -> void:
     top.inertia_valid = top._check_inertia()
     top.arena_floor_friction = MU[parts.z]
     stats.text = "軸慣量 %.2f g·cm²   地面摩擦 %.2f" % [top.inertia.y * 1e7, top.arena_floor_friction]
-    body.hide()
     top._weight_visual.hide()
-    preview.build(parts, height, SPOKES[parts.x], BLADES[parts.y], Color(COLORS[parts.x]), team)
+    _show_model()
+
+
+func _show_model() -> void:
+    body.hide()
+    preview.build(parts, HEIGHT_MM[parts.y] * 0.001, SPOKES[parts.x], BLADES[parts.y], Color(COLORS[parts.x]), team)
