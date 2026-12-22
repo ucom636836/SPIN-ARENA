@@ -134,4 +134,4 @@ if __name__ == "__main__":
         stage(Path(sys.argv[2]).resolve())
     else:
         with tempfile.TemporaryDirectory() as directory:
-            build(Path(directory), Path.cwd() / "SPIN-ARENA-M8.2-Win64")
+            build(Path(directory), Path.cwd() / "SPIN-ARENA-M8.3-Win64")

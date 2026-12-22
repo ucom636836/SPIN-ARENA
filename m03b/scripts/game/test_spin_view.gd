@@ -50,11 +50,17 @@ func run():
     root.add_child(game)
     await process_frame
     await process_frame
+    var gauge: PanelContainer = game._gauges[game.player].panel
+    var aim_height := gauge.size.y
     game.spin_rpm = 2400
     game.charge = 0.1
     game._launch()
     for i in 30:
         await process_frame
+    # M8.3: without its picker the panel shrinks and stays in its corner, so
+    # at 960×540 it no longer covers the result panel.
+    assert(gauge.size.y < aim_height - 60)
+    assert(absf(gauge.get_global_rect().end.y - (540 - 16)) < 1.0 and gauge.position.x == 16)
     var model = game.workshops[game.player].preview
     assert(game.phase == game.Phase.BATTLE)
     assert(model.blur.visible and not model.spinning[0].visible)
@@ -69,6 +75,8 @@ func run():
     await process_frame
     await process_frame
     assert(model.view_turn == 0.0 and not model.blur.visible)
+    await process_frame
+    assert(absf(gauge.size.y - aim_height) < 1.0)
     # Finish effects: dust for a fall, waves and sparks for a burst, trails on exits.
     var fx := BattleFX.new()
     root.add_child(fx)

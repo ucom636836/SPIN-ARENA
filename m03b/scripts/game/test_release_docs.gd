@@ -12,10 +12,12 @@ func read(path: String) -> String:
     return text
 
 func run():
-    var menu := read("res://scripts/game/arena_menu.gd")
-    var found := RegEx.create_from_string("\"競技場    /    (\\d+\\.\\d+)\"").search(menu)
-    assert(found != null)
-    var version := found.get_string(1)
+    var version: String = preload("res://scripts/game/version.gd").VERSION
+    assert(RegEx.create_from_string("^\\d+\\.\\d+$").search(version) != null)
+    for script in ["arena_menu.gd", "studio.gd"]:   # both show it, nothing else hard-codes one
+        var text := read("res://scripts/game/" + script)
+        assert(text.contains("preload(\"res://scripts/game/version.gd\").VERSION"), script)
+        assert(RegEx.create_from_string("\"[^\"]*M?\\d+\\.\\d+ +組裝工坊|競技場 +/ +\\d").search(text) == null, script)
     var manual := read("res://scripts/game/MANUAL.md")
     assert(manual.begins_with("# SPIN ARENA M%s ｜ Windows x64\n" % version))
     var changelog := read("res://scripts/game/CHANGELOG.md")

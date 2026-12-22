@@ -4,7 +4,7 @@
 
 ## 從 GitHub Actions 取得與執行
 
-1. 在 GitHub 的 Actions 選取「SPIN ARENA M8.2 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M8.2-Win64。下載需要登入 GitHub，成品保留 30 天。
+1. 在 GitHub 的 Actions 選取「SPIN ARENA M8.3 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M8.3-Win64（免安裝版）或 SPIN-ARENA-M8.3-Setup（安裝程式，M8.2 起）。下載需要登入 GitHub，成品保留 30 天。
 2. 將 ZIP 全部解壓縮到同一個資料夾。請將 SPIN-ARENA.exe、SPIN-ARENA.pck 和 spin_native.windows.template_release.x86_64.dll 放在一起（DLL 的載入設定已包在 .pck 裡），保留隨附的 Godot 授權檔。遊戲未做程式碼簽章。可用 PowerShell 的 Get-FileHash 比對 SHA256SUMS.txt。
 3. 執行 SPIN-ARENA.exe。主選單可選玩家對電腦或同機雙人，再選搶四分賽或經典單局。初次可用標準難度，方向不變，按住空白鍵蓄力到中段後放開。
 4. 若顯示卡無法初始化，請確認電腦支援 OpenGL 3.3。遊戲使用系統中文字型。執行期間無需下載模型、素材或安裝 Godot。
@@ -423,3 +423,16 @@ M7.1 沒有改變遊戲內容。挑戰難度「讀玩家發射方向」的試驗
     - 再安裝一次，確認升級沿用原資料夾；
     - 解除安裝，確認檔案、捷徑和登錄項目都已清除，且存檔沒有變動。
   - GitHub Actions 在打包後執行這項測試，並把安裝程式另外上傳成 SPIN-ARENA-M8.2-Setup。
+
+## M8.3 發行測試
+
+完整的測試結果在儲存庫的 docs/M8_3_TEST_REPORT.md。
+
+- 修正：960×540 時，結算面板下半部被雙方選手面板蓋住。選手面板發射後會依內容縮小，仍貼齊畫面底部，對戰中也能看到更多場地。
+- 修正：組裝工坊標題顯示舊的「M4.4」。版本號改為集中在 m03b/scripts/game/version.gd，主選單和工坊都讀這裡。
+- 三種解析度（960×540、1280×720、1920×1080）各檢查 9 個畫面，其餘都完整顯示。
+- 36 個遊戲測試通過，自動對戰 10 場結果與參考值相同。
+- 安裝、升級與解除安裝的測試在每次打包後執行。
+- 電腦三級難度重新量測（各 400 場）：入門 43.8%、標準 61.8%、挑戰 65.5%。順序正確，但挑戰難度比 M7.1（73%）弱，報告中有說明與建議。
+- 物理回歸（Jolt 基準）重跑中，結果補在報告第三節。
+- 開發者：test_spin_view.gd 加上選手面板大小的檢查。test_release_docs.gd 改從 version.gd 讀版本，並檢查主選單與工坊沒有寫死版本號。之後每一版只改 version.gd、手冊標題、更新紀錄、打包程式與 Actions 的名稱，測試會核對這幾處一致。

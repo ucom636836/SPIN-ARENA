@@ -773,7 +773,18 @@ func _add_gauges(ui: CanvasLayer, top: DiagnosticTop, title: String,
         view = TopView.new()
         ui.add_child(view)
         view.hide()
-    _gauges[top] = {"view": view, "panel": panel, "picker": picker, "title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text}
+    _gauges[top] = {"view": view, "panel": panel, "picker": picker, "title": name_label, "rpm": bars.rpm, "tilt": bars.tilt, "text": text,
+        "right": right, "picking": null}
+
+
+# M8.3: a panel keeps its aim-phase height after its picker hides, and at
+# 960×540 that covered the result panel. Shrink it to its content again,
+# still in its bottom corner.
+func _fit_gauge(panel: PanelContainer, right: bool) -> void:
+    panel.reset_size()
+    panel.set_anchors_and_offsets_preset(
+        Control.PRESET_BOTTOM_RIGHT if right else Control.PRESET_BOTTOM_LEFT,
+        Control.PRESET_MODE_MINSIZE, 16)
 
 
 func _update_gauges() -> void:
@@ -804,6 +815,9 @@ func _update_gauges() -> void:
             g.title.text += "\n" + skills.status(side, index, hotkey)
         w.panel.visible = picking
         g.picker.visible = picking
+        if g.picking != picking:
+            g.picking = picking
+            _fit_gauge.call_deferred(g.panel, g.right)
         g.rpm.visible = not picking
         g.tilt.visible = not picking
         if picking:

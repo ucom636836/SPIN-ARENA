@@ -1,4 +1,4 @@
-# SPIN ARENA M8.2 ｜ Windows x64
+# SPIN ARENA M8.3 ｜ Windows x64
 
 SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，把陀螺射進競技場，讓對手倒地、停轉、出界或爆裂。陀螺的碰撞、傾倒和轉速衰減都由物理模擬決定。
 
@@ -25,12 +25,12 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 
 遊戲有兩種版本，內容相同，擇一使用：
 
-- **安裝程式**（建議）：`SPIN-ARENA-M8.2-Setup.exe`
-- **免安裝版**：`SPIN-ARENA-M8.2-Win64` ZIP
+- **安裝程式**（建議）：`SPIN-ARENA-M8.3-Setup.exe`
+- **免安裝版**：`SPIN-ARENA-M8.3-Win64` ZIP
 
 ### 安裝程式
 
-1. 執行 `SPIN-ARENA-M8.2-Setup.exe`。如果 Windows 顯示「Windows 已保護您的電腦」，按「其他資訊」，再按「仍要執行」。
+1. 執行 `SPIN-ARENA-M8.3-Setup.exe`。如果 Windows 顯示「Windows 已保護您的電腦」，按「其他資訊」，再按「仍要執行」。
 2. 依畫面指示按「下一步」。可以選擇是否建立桌面捷徑。不需要系統管理員權限，遊戲只安裝給目前的使用者，預設位置是 `%LOCALAPPDATA%\Programs\SPIN ARENA`。
 3. 安裝完成後，從開始功能表或桌面的「SPIN ARENA」啟動。開始功能表也有「SPIN ARENA 操作手冊」。
 

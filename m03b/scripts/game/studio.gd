@@ -37,7 +37,7 @@ func _ready() -> void:
     page.size = DESIGN
     resized.connect(_fit)
     _fit()
-    _label("SPIN ARENA  /  M4.4     組裝工坊", 24, 15, 23, accent)
+    _label("SPIN ARENA  /  M" + preload("res://scripts/game/version.gd").VERSION + "     組裝工坊", 24, 15, 23, accent)
     var owner := "電腦配置" if cpu else "玩家配置"
     if local_duel:
         owner = "P2 配置" if cpu else "P1 配置"
