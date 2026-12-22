@@ -3,6 +3,11 @@ extends MeshInstance3D
 # Batch all streaks and afterimages in one transparent, unlit surface.
 const COLORS := [Color("42edff"), Color("ff765a")]
 const FINISH_SPEED := 0.45
+const ECHO_SEGMENTS := 20
+const WAVE_SEGMENTS := 36
+const WAVE_STEP := TAU / WAVE_SEGMENTS
+const WAVE_COOL := Color("72efff")
+const WAVE_HOT := Color("ffc566")
 var surface := ImmediateMesh.new()
 var waves: Array[Dictionary] = []
 var sparks: Array[Dictionary] = []
@@ -10,8 +15,13 @@ var echoes: Array[Dictionary] = []
 var next_echo := [0.0, 0.0]
 var next_hit := 0.0
 var speed := 1.0
+var _echo_directions := PackedVector2Array()
 
 func _ready() -> void:
+    # Every echo uses the same unit circle; cache it once for this battle scene.
+    for i in ECHO_SEGMENTS:
+        var angle := TAU * (i + 1) / ECHO_SEGMENTS
+        _echo_directions.append(Vector2(cos(angle), sin(angle)))
     mesh = surface
     cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     var mat := StandardMaterial3D.new()
@@ -69,13 +79,19 @@ func _echo(e: Dictionary) -> void:
     var fade: float = 1.0 - e.age / e.life
     surface.surface_set_color(Color(COLORS[e.team], 0.48 * fade))
     var p: Vector3 = e.center
-    var u: Vector3 = e.x
+    var axis_x: Vector3 = e.x
+    var axis_z: Vector3 = e.z
     var radius := 0.013 + 0.005 * fade
-    for j in 20:
-        var a := TAU * (j + 1) / 20
-        var v: Vector3 = e.x * cos(a) + e.z * sin(a)
-        _quad(p + u * radius, p + v * radius, p + v * (radius - 0.003), p + u * (radius - 0.003))
-        u = v
+    var inner_radius := radius - 0.003
+    var outer := p + axis_x * radius
+    var inner := p + axis_x * inner_radius
+    for direction in _echo_directions:
+        var v := axis_x * direction.x + axis_z * direction.y
+        var next_outer := p + v * radius
+        var next_inner := p + v * inner_radius
+        _quad(outer, next_outer, next_inner, inner)
+        outer = next_outer
+        inner = next_inner
 
 # Three broken arcs expand quickly, then thin and fade without covering the tops.
 func _wave(w: Dictionary) -> void:
@@ -83,21 +99,29 @@ func _wave(w: Dictionary) -> void:
     var fade := 1.0 - u
     var radius: float = 0.008 + (0.025 + 0.042 * w.power) * (1.0 - fade * fade)
     var center: Vector3 = w.origin
-    var tint := Color("72efff").lerp(Color("ffc566"), smoothstep(0.55, 1.0, w.power))
-    for i in 36:
-        if i % 12 >= 10:
-            continue
-        var a := TAU * i / 36 + u * 0.65
-        var b := a + TAU / 36
-        var left := Vector3(cos(a), 0, sin(a))
-        var right := Vector3(cos(b), 0, sin(b))
-        var width := 0.004 * fade * (1.0 - (i % 12) * 0.08)
-        surface.surface_set_color(Color(tint, 0.84 * fade))
-        _quad(center + left * radius, center + right * radius,
-            center + right * (radius - width), center + left * (radius - width))
-        surface.surface_set_color(Color(tint, 0.18 * fade))
-        _quad(center + left * (radius - width), center + right * (radius - width),
-            center + right * (radius - width * 3), center + left * (radius - width * 3))
+    var tint := WAVE_COOL.lerp(WAVE_HOT, smoothstep(0.55, 1.0, w.power))
+    var main_color := Color(tint, 0.84 * fade)
+    var fringe_color := Color(tint, 0.18 * fade)
+    var width_scale := 0.004 * fade
+    var turn := u * 0.65
+    for arc in 3:
+        var angle := WAVE_STEP * (arc * 12) + turn
+        var left := Vector3(cos(angle), 0, sin(angle))
+        var outer_left := center + left * radius
+        for i in 10:
+            var next_angle := WAVE_STEP * (arc * 12 + i + 1) + turn
+            var right := Vector3(cos(next_angle), 0, sin(next_angle))
+            var width := width_scale * (1.0 - i * 0.08)
+            var outer_right := center + right * radius
+            var inner_left := center + left * (radius - width)
+            var inner_right := center + right * (radius - width)
+            surface.surface_set_color(main_color)
+            _quad(outer_left, outer_right, inner_right, inner_left)
+            surface.surface_set_color(fringe_color)
+            _quad(inner_left, inner_right, center + right * (radius - width * 3),
+                center + left * (radius - width * 3))
+            left = right
+            outer_left = outer_right
 
 func _spark(s: Dictionary) -> void:
     var t: float = s.age
@@ -116,9 +140,10 @@ func advance(delta: float) -> void:
     if echoes.is_empty() and sparks.is_empty() and waves.is_empty():
         return
     surface.clear_surfaces()
+    var age_step := delta * speed
     for group in [echoes, sparks, waves]:
         for i in range(group.size() - 1, -1, -1):
-            group[i].age += delta * speed
+            group[i].age += age_step
             if group[i].age >= group[i].life:
                 group.remove_at(i)
     if echoes.is_empty() and sparks.is_empty() and waves.is_empty():
