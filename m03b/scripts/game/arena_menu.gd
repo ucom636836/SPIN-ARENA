@@ -107,8 +107,10 @@ func _choose_camera(index: int) -> void:
     if not camera_preferences.save_mode(index):
         camera_choice.select(camera_preferences.mode)
         camera_tip.text = "無法儲存鏡頭設定，已保留原設定。"
+        camera_tip.show()
         return
-    camera_tip.text = CAMERA_TIPS[index]
+    camera_tip.hide()
+    camera_choice.tooltip_text = "鏡頭效果：" + CAMERA_TIPS[index]
     camera_changed.emit(index)
     _sound("press")
 
@@ -201,8 +203,8 @@ func _ready() -> void:
         slider.value_changed.connect(_volume.bind(pair[1]))
         row.add_child(slider)
         sliders.append(slider)
-    row = _row(settings)
-    var camera_label := _label(row, "鏡頭效果", 15, "a4bed9")
+    # Camera effects share the volume row so the menu fits 960 × 540.
+    var camera_label := _label(row, "鏡頭", 15, "a4bed9")
     camera_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
     camera_choice = OptionButton.new()
     camera_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -214,21 +216,23 @@ func _ready() -> void:
     camera_choice.disabled = not camera_available
     camera_choice.item_selected.connect(_choose_camera)
     row.add_child(camera_choice)
-    camera_tip = _label(settings, CAMERA_TIPS[selected] if camera_available else "此模式未啟用鏡頭效果。", 14, "a4bed9")
+    camera_choice.tooltip_text = "鏡頭效果：" + (CAMERA_TIPS[selected] if camera_available else "此模式未啟用鏡頭效果。")
+    camera_tip = _label(settings, "", 14, "ffab99")   # shown only when saving fails
     camera_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    camera_tip.hide()
     row = _row(settings)
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
     row = _row(settings)
-    _button(row, "觀看已儲存精彩回放", func(): saved_highlight_requested.emit())
-    replay_tip = _label(settings, "", 14, "a4bed9")
-    replay_tip.hide()
-    row = _row(settings)
+    var saved := _button(row, "精彩回放", func(): saved_highlight_requested.emit())
+    saved.tooltip_text = "觀看已儲存的精彩回放（結算時按 J 儲存）"
     shop_button = _button(row, "商店與圖鑑", _open_shop)
     _button(row, "任務與成就", _open_tasks)
     stats_button = _button(row, "生涯戰績", _records.bind(0))
     help = _button(row, "操作教學", _guide.bind(true))
     _button(row, "離開遊戲", get_tree().quit)
+    replay_tip = _label(settings, "", 14, "a4bed9")
+    replay_tip.hide()
     box.add_child(records)
     records.hide()
     box.add_child(shop)
