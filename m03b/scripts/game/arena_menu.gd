@@ -171,7 +171,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    7.2", 16, "ffbd80")
+    _label(banner, "競技場    /    7.3", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -373,6 +373,10 @@ func _catalog(slot: int) -> void:
             "已收藏" if collected else "購買  %d 金幣" % price]
         var button := _button(stock, title, _buy.bind(slot, j))
         button.custom_minimum_size.y = 62
+        button.icon = profile.Parts.part_art(slot, j)
+        button.expand_icon = true
+        button.add_theme_constant_override("icon_max_width", 52)
+        button.add_theme_color_override("icon_disabled_color", Color(1, 1, 1, 1.0 if collected else 0.5))
         button.disabled = collected or price > profile.coins or profile.blocked
         var tint := Color(["abc3da", "74eadb", "ae99ff", "ffc666"][rank])
         button.add_theme_color_override("font_color", tint)

@@ -29,6 +29,18 @@ var team := Color("47aacb")
 var stats := Label.new()
 
 
+# M7.3: part art (A caps, B locks, C tips) and the four preset assemblies (S).
+const ART := "res://art/parts/%s%02d.png"
+
+
+static func part_art(slot: int, item: int) -> Texture2D:
+    return load(ART % [["A", "B", "C"][slot], item + 1]) as Texture2D
+
+
+static func preset_art(index: int) -> Texture2D:
+    return load(ART % ["S", index + 1]) as Texture2D
+
+
 static func parse(value: String) -> Vector3i:
     var fields := value.split(",")
     var result := Vector3i.ZERO
@@ -65,8 +77,10 @@ func _init(top: DiagnosticTop, box: VBoxContainer, callback: Callable) -> void:
         menu.focus_mode = Control.FOCUS_NONE
         menu.custom_minimum_size.y = 34
         menu.add_theme_font_size_override("font_size", 14)
-        for item in CATALOG[i]:
-            menu.add_item(item)
+        menu.add_theme_constant_override("icon_max_width", 26)
+        menu.get_popup().add_theme_constant_override("icon_max_width", 40)
+        for j in CATALOG[i].size():
+            menu.add_icon_item(part_art(i, j), CATALOG[i][j])
         menu.item_selected.connect(callback.bind(i))
         column.add_child(menu)
         selectors.append(menu)

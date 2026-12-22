@@ -19,6 +19,7 @@ class VsScreen extends Control:
     var skills := ["", ""]
     var roles := [0, 0]
     var tints := [Color.WHITE, Color.WHITE]
+    var pictures := [null, null]   # M7.3: assembly or cap art; the skill emblem when null
     var elapsed := 0.0
     var on_pop := Callable()
     var popped := false
@@ -71,7 +72,13 @@ class VsScreen extends Control:
             draw_line(plate[3], plate[2], Color(tint, 0.55 * fade), 2)
             var mark := Vector2(cx - dir * 125, cy)
             var accent := Color(Color(skills[side][1]), fade)
-            _emblem(roles[side], mark, 34.0 + 4.0 * sin(u * TAU * 2), u * 4.0 * -dir, accent)
+            var picture: Texture2D = pictures[side]
+            if picture:
+                var frame := Rect2(mark - Vector2(50, 50), Vector2(100, 100))
+                draw_texture_rect(picture, frame, false, Color(1, 1, 1, fade))
+                draw_rect(frame, accent, false, 2)
+            else:
+                _emblem(roles[side], mark, 34.0 + 4.0 * sin(u * TAU * 2), u * 4.0 * -dir, accent)
             var text_x := cx + dir * 10 - 140
             draw_string(font, Vector2(text_x, cy - 14), names[side], HORIZONTAL_ALIGNMENT_CENTER,
                 280, 34, Color(tint, fade))

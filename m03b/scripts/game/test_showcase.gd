@@ -48,6 +48,7 @@ func run() -> void:
         check(card.names == ["P1", "P2"] and card.roles == [role, other], "card sides")
         check(card.types[0].contains(game.TOP_NAMES[role]) and card.types[1].contains(game.TOP_NAMES[other]), "card types")
         check(card.skills[1][0] == game.skills.NAMES[other], "card skill")
+        check(card.pictures[0] == game.Workshop.preset_art(role) and card.pictures[1] == game.Workshop.preset_art(other), "card pictures")
         check(card.size == view, "card covers the viewport")
         var e: Array = entries()
         check(e[0].kind == role and e[1].kind == other and e[0].top == game.player, "entrance kinds")

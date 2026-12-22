@@ -1135,6 +1135,9 @@ func _present_round() -> void:
     battle_ui.move_child(card, 0)
     card.setup([first_name, second_name], types, marks, roles, Showcase.TEAM,
         _stage_cue.bind(2, "vs", -12.0, 1.0))
+    for i in 2:   # M7.3: a custom build shows its cap, a preset its assembly
+        var shop: Workshop = workshops[player if i == 0 else cpu]
+        card.pictures[i] = Workshop.part_art(0, shop.parts.x) if shop.active else Workshop.preset_art(roles[i])
     showcase.append(card)
     for i in 2:
         var entry := Showcase.Entrance.new()
