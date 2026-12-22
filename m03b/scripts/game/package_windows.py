@@ -37,7 +37,7 @@ EDITOR_NATIVE = "spin_native.windows.template_debug.x86_64.dll"
 
 def _skip(directory, names):
     skipped = set(shutil.ignore_patterns(
-        ".godot", "override.cfg", "*.py", "*.md", "__pycache__", "*.log")(directory, names))
+        ".godot", "override.cfg", "*.py", "*.md", "*.iss", "__pycache__", "*.log")(directory, names))
     if Path(directory).name == "bin":
         skipped |= {n for n in names if n not in NATIVE and n != EDITOR_NATIVE}
     return skipped
@@ -134,4 +134,4 @@ if __name__ == "__main__":
         stage(Path(sys.argv[2]).resolve())
     else:
         with tempfile.TemporaryDirectory() as directory:
-            build(Path(directory), Path.cwd() / "SPIN-ARENA-M8.1-Win64")
+            build(Path(directory), Path.cwd() / "SPIN-ARENA-M8.2-Win64")

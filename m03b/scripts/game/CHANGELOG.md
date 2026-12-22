@@ -4,7 +4,7 @@
 
 ## 從 GitHub Actions 取得與執行
 
-1. 在 GitHub 的 Actions 選取「SPIN ARENA M8.1 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M8.1-Win64。下載需要登入 GitHub，成品保留 30 天。
+1. 在 GitHub 的 Actions 選取「SPIN ARENA M8.2 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M8.2-Win64。下載需要登入 GitHub，成品保留 30 天。
 2. 將 ZIP 全部解壓縮到同一個資料夾。請將 SPIN-ARENA.exe、SPIN-ARENA.pck 和 spin_native.windows.template_release.x86_64.dll 放在一起（DLL 的載入設定已包在 .pck 裡），保留隨附的 Godot 授權檔。遊戲未做程式碼簽章。可用 PowerShell 的 Get-FileHash 比對 SHA256SUMS.txt。
 3. 執行 SPIN-ARENA.exe。主選單可選玩家對電腦或同機雙人，再選搶四分賽或經典單局。初次可用標準難度，方向不變，按住空白鍵蓄力到中段後放開。
 4. 若顯示卡無法初始化，請確認電腦支援 OpenGL 3.3。遊戲使用系統中文字型。執行期間無需下載模型、素材或安裝 Godot。
@@ -403,3 +403,23 @@ M7.1 沒有改變遊戲內容。挑戰難度「讀玩家發射方向」的試驗
   - 上蓋對應的必殺技。
 - 開發者：手冊在 m03b/scripts/game/MANUAL.md，更新紀錄在 CHANGELOG.md。之後每一版只更新手冊的版本號，並在更新紀錄最後加一節，不再另外複製 M*_x.md。
 - 在 m03b 執行 godot --headless --script res://scripts/game/test_release_docs.gd，檢查手冊標題、更新紀錄最新一節、主選單版本、打包程式與 Actions 的版本號一致，以及兩份文件都有打包。
+
+## M8.2 Windows 安裝程式
+
+- 新增安裝程式 SPIN-ARENA-M8.2-Setup.exe（約 31 MB），由 Inno Setup 7.1.1 製作，介面為繁體中文。免安裝 ZIP（SPIN-ARENA-M8.2-Win64）照常提供，內容相同。
+- 只安裝給目前的使用者，不需要系統管理員權限。預設位置是 %LOCALAPPDATA%\Programs\SPIN ARENA。
+- 建立開始功能表的「SPIN ARENA」與「SPIN ARENA 操作手冊」。桌面捷徑可在安裝時選擇，預設建立。
+- 安裝完成後可直接啟動遊戲或開啟操作手冊。
+- 新版安裝程式會裝在原本的位置（升級），不必先解除安裝。
+- 從 Windows「設定 > 應用程式」解除安裝時，會移除遊戲檔案、捷徑和解除安裝項目。存檔在 %APPDATA%\Godot\app_userdata\SPIN ARENA，會保留，解除安裝結束時會提示這一點。
+- 安裝程式和遊戲一樣沒有程式碼簽章，Windows SmartScreen 會提醒，操作手冊第 1 節與常見問題說明如何繼續。
+- 開發者：
+  - 安裝腳本在 m03b/scripts/game/installer.iss。
+  - 執行 python m03b/scripts/game/build_installer.py SPIN-ARENA-M8.2-Win64 --fetch-inno --test，會下載固定版本的 Inno Setup 並核對 SHA256，以免安裝模式展開，不寫入登錄檔。接著編譯安裝程式，並寫出 SHA256SUMS.txt。
+  - --test 會依序測試：
+    - 安裝到含空白的暫存路徑，核對每個檔案和打包內容相同；
+    - 檢查開始功能表與桌面捷徑、解除安裝項目的版本與位置；
+    - 執行裝好的遊戲跑一場對戰，須使用 C++ 求解器；
+    - 再安裝一次，確認升級沿用原資料夾；
+    - 解除安裝，確認檔案、捷徑和登錄項目都已清除，且存檔沒有變動。
+  - GitHub Actions 在打包後執行這項測試，並把安裝程式另外上傳成 SPIN-ARENA-M8.2-Setup。

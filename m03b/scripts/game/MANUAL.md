@@ -1,4 +1,4 @@
-# SPIN ARENA M8.1 ｜ Windows x64
+# SPIN ARENA M8.2 ｜ Windows x64
 
 SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，把陀螺射進競技場，讓對手倒地、停轉、出界或爆裂。陀螺的碰撞、傾倒和轉速衰減都由物理模擬決定。
 
@@ -23,6 +23,23 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 
 **系統需求**：Windows 10 或 11（64 位元），支援 OpenGL 3.3 的顯示卡，約 120 MB 磁碟空間。不需要安裝 Godot 或其他程式。
 
+遊戲有兩種版本，內容相同，擇一使用：
+
+- **安裝程式**（建議）：`SPIN-ARENA-M8.2-Setup.exe`
+- **免安裝版**：`SPIN-ARENA-M8.2-Win64` ZIP
+
+### 安裝程式
+
+1. 執行 `SPIN-ARENA-M8.2-Setup.exe`。如果 Windows 顯示「Windows 已保護您的電腦」，按「其他資訊」，再按「仍要執行」。
+2. 依畫面指示按「下一步」。可以選擇是否建立桌面捷徑。不需要系統管理員權限，遊戲只安裝給目前的使用者，預設位置是 `%LOCALAPPDATA%\Programs\SPIN ARENA`。
+3. 安裝完成後，從開始功能表或桌面的「SPIN ARENA」啟動。開始功能表也有「SPIN ARENA 操作手冊」。
+
+**更新**：直接執行新版的安裝程式，會裝在原本的位置並保留存檔，不需要先解除安裝。
+
+**解除安裝**：到 Windows「設定 > 應用程式 > 已安裝的應用程式」，找到 SPIN ARENA，按「解除安裝」。遊戲檔案和捷徑會被移除，存檔會保留（位置見第 11 節）；如果也要刪除存檔，請手動刪除存檔資料夾。
+
+### 免安裝版
+
 1. 把 ZIP 全部解壓縮到同一個資料夾，例如 `D:\Games\SPIN-ARENA`。不要直接在 ZIP 裡執行。
 2. 確認下列三個檔案在同一個資料夾：
    - `SPIN-ARENA.exe`：遊戲主程式
@@ -33,7 +50,7 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 
 **檢查檔案是否完整**（可略過）：在遊戲資料夾開啟 PowerShell，執行 `Get-FileHash SPIN-ARENA.pck`，把結果和 `SHA256SUMS.txt` 裡的值比對。
 
-**移除遊戲**：刪除遊戲資料夾即可。存檔放在別的位置（見第 11 節），刪除遊戲不會刪除存檔。
+**移除免安裝版**：刪除遊戲資料夾即可。存檔放在別的位置（見第 11 節），刪除遊戲不會刪除存檔。
 
 ## 2. 第一場對戰
 
@@ -293,6 +310,9 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 
 ## 12. 常見問題
 
+**安裝程式顯示「Windows 已保護您的電腦」。**
+遊戲沒有程式碼簽章，所以 Windows SmartScreen 會提醒。按「其他資訊」，再按「仍要執行」。如果公司或學校的電腦不允許，請改用免安裝版。
+
 **按兩下 SPIN-ARENA.exe 後沒有反應，或出現顯示卡錯誤。**
 確認顯示卡驅動程式已更新，並支援 OpenGL 3.3。筆電請確認遊戲使用獨立顯示卡（Windows 設定 > 系統 > 顯示器 > 圖形）。
 
@@ -300,7 +320,7 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 在「設定」把幀率上限改成 60、鏡頭改成「柔和」或「關閉」，或關閉戰鬥特效。按 F3 可以查看 fps 和幀時間。
 
 **F3 效能顯示寫「接觸求解 GDScript」。**
-`spin_native.windows.template_release.x86_64.dll` 沒有和 `SPIN-ARENA.exe` 放在同一個資料夾，或被防毒軟體封鎖。遊戲仍可正常遊玩，但碰撞計算較慢。重新解壓縮完整的 ZIP 即可。
+`spin_native.windows.template_release.x86_64.dll` 沒有和 `SPIN-ARENA.exe` 放在同一個資料夾，或被防毒軟體封鎖。遊戲仍可正常遊玩，但碰撞計算較慢。重新執行安裝程式，或重新解壓縮完整的 ZIP 即可。
 
 **沒有聲音。**
 按 M 開關聲音，並在「設定」確認音樂和音效不是 0。也請確認不是用 `-- mute` 參數啟動。
@@ -316,4 +336,4 @@ SPIN ARENA 是 3D 陀螺對戰遊戲。調整發射方向、轉速和力道，�
 
 ## 授權
 
-SPIN ARENA 使用 Godot Engine 製作，Godot 的授權條款在 `Godot-LICENSE.txt` 與 `Godot-COPYRIGHT.txt`。遊戲中的音樂和音效由程式合成，場地貼圖由程式產生。
+SPIN ARENA 使用 Godot Engine 製作，Godot 的授權條款在 `Godot-LICENSE.txt` 與 `Godot-COPYRIGHT.txt`。安裝程式以 Inno Setup 製作（https://jrsoftware.org/）。遊戲中的音樂和音效由程式合成，場地貼圖由程式產生。

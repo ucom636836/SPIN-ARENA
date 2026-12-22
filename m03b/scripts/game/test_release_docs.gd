@@ -24,13 +24,17 @@ func run():
     assert(sections[-1].get_string(1) == version)
     var artifact := "SPIN-ARENA-M%s-Win64" % version
     assert(changelog.contains(artifact))
+    assert(manual.contains(artifact))
     var packager := read("res://scripts/game/package_windows.py")
     assert(packager.contains("\"%s\"" % artifact))
     assert(packager.contains("with_name(\"MANUAL.md\"), output / \"README.txt\""))
     assert(packager.contains("with_name(\"CHANGELOG.md\"), output / \"CHANGELOG.txt\""))
     var workflow := read("res://../.github/workflows/windows-m50.yml")
     assert(workflow.contains("SPIN ARENA M%s Windows" % version))
-    assert(workflow.count(artifact) == 2)
+    assert(workflow.count(artifact) == 3)   # M8.2: packaged, installer input, uploaded
+    var setup := "SPIN-ARENA-M%s-Setup" % version
+    assert(workflow.count(setup) == 2)
+    assert(manual.contains(setup + ".exe") and changelog.contains(setup))
     # Every chapter listed in the manual's contents has its heading.
     var chapters := RegEx.create_from_string("(?m)^(\\d+)\\. (.+)$").search_all(manual.get_slice("## 1.", 0))
     assert(chapters.size() == 12)
