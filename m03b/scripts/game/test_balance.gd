@@ -12,6 +12,10 @@ func run():
     root.add_child(game)
     await process_frame
     await process_frame
+    # M8.0 regression: a fresh battle keeps the balance preset without
+    # passing _apply_type; the old pattern discs must still stay hidden.
+    for top in [game.player, game.cpu]:
+        assert(not top.get_node("Patterns").visible and game.workshops[top].preview.visible)
     var com_mm := [18.0, 15.78, 18.98, 18.0]
     var gain := [1.0, 1.15, 1.15, 1.0]
     for i in 4:

@@ -26,6 +26,15 @@ static var _materials := {}
 
 var pieces: Array[Node3D] = []
 var motion: Tween
+# M8.0 spin view: the cap's wing nodes, the blur disc and its material.
+var spinning: Array[Node3D] = []
+var blur: MeshInstance3D
+var blur_ink: StandardMaterial3D
+var wing_count := 3
+var view_turn := 0.0
+const BLUR_RPM := Vector2(450.0, 1100.0)   # blur fades in over this range
+const BLUR_ALPHA := 1.0
+const STROBE_LIMIT := 0.3                  # most of a wing gap shown per frame
 
 
 # ---------- materials and meshes, shared by every assembly ----------
@@ -49,12 +58,11 @@ static func _emblem_material(cap: int) -> StandardMaterial3D:
         mat.albedo_texture = load(EMBLEM % (cap + 1))
         mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
         mat.alpha_scissor_threshold = 0.5
-        mat.roughness = 0.35
-        mat.clearcoat_enabled = true
-        mat.clearcoat = 0.6
+        mat.roughness = 0.75
+        mat.metallic_specular = 0.15
         mat.emission_enabled = true
         mat.emission_texture = mat.albedo_texture
-        mat.emission_energy_multiplier = 0.18
+        mat.emission_energy_multiplier = 0.08
         _materials[key] = mat
     return _materials[key]
 
@@ -269,6 +277,10 @@ func build(parts: Vector3i, height: float, spokes: int, blades: int,
     for child in pieces:
         child.free()
     pieces.clear()
+    spinning.clear()
+    view_turn = 0.0
+    rotation.y = 0.0
+    wing_count = maxi(spokes, 1)
     # The cap always sits on top; a high lock is drawn just below it (its
     # mass height is the physics', not the picture's).
     for y in [CAP_Y, minf(height, CAP_Y - 0.0048), TIP_Y]:
@@ -301,11 +313,12 @@ func _build_cap(cap: Node3D, i: int, spokes: int, team: Color) -> void:
     if family == "diamond":   # A07: purple hooks under the gold diamonds
         var hook := _prism("under/%d" % spokes, widen(wing_outline("hook"), spokes, 0.6), -0.0010, 0.0022)
         for k in spokes:
-            _put(cap, hook, accent, 0, TAU * (k + 0.5) / spokes)
+            spinning.append(_put(cap, hook, accent, 0, TAU * (k + 0.5) / spokes))
     for k in spokes:
         var turn := TAU * k / spokes
-        _put(cap, wing, main, 0, turn)
-        _put(cap, stripe, accent, 0, turn)
+        spinning.append(_put(cap, wing, main, 0, turn))
+        spinning.append(_put(cap, stripe, accent, 0, turn))
+    _add_blur(cap, i, family, spokes, outline)
     # Three clamps round the emblem, one at the front as on every sheet.
     var clamp := _prism("clamp", PackedVector2Array([Vector2(0.0084, -0.0021), Vector2(0.0132, -0.0026),
         Vector2(0.0140, 0.0), Vector2(0.0132, 0.0026), Vector2(0.0084, 0.0021)]), 0.0028, 0.0054)
@@ -316,6 +329,89 @@ func _build_cap(cap: Node3D, i: int, spokes: int, team: Color) -> void:
     var face := PlaneMesh.new()
     face.size = Vector2(0.0164, 0.0164)
     _put(cap, face, _emblem_material(i), 0.0047)
+
+
+# The wings seen at speed: at each radius, the share of the turn the wings
+# cover, as a translucent disc in the cap's colours (a long-exposure look).
+func _add_blur(cap: Node3D, i: int, family: String, spokes: int, outline: PackedVector2Array) -> void:
+    var key := "blur/%d/%d" % [i, spokes]
+    if not _materials.has(key):
+        var extra := PackedVector2Array()
+        if family == "diamond":
+            extra = widen(wing_outline("hook"), spokes, 0.6)
+        var size := 96
+        var picture := Image.create(size, size, false, Image.FORMAT_RGBA8)
+        var cover := coverage(outline, extra, spokes, 48)
+        var main := Color(CAP_MAIN[i])
+        var accent := Color(CAP_ACCENT[i])
+        for y in size:
+            for x in size:
+                var r := Vector2(x + 0.5 - size * 0.5, y + 0.5 - size * 0.5).length() / (size * 0.5) * 0.025
+                var c := _sample(cover, r)
+                var tint := main.lerp(accent, 0.25 + 0.2 * sin(r * 900.0)).darkened(0.08)
+                tint.a = pow(clampf(c * 1.3, 0.0, 1.0), 0.8)
+                picture.set_pixel(x, y, tint)
+        _materials[key] = ImageTexture.create_from_image(picture)
+    blur_ink = StandardMaterial3D.new()
+    blur_ink.albedo_texture = _materials[key]
+    blur_ink.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    blur_ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    blur_ink.cull_mode = BaseMaterial3D.CULL_DISABLED
+    blur_ink.albedo_color = Color(1, 1, 1, 0)
+    var disc := PlaneMesh.new()
+    disc.size = Vector2(0.05, 0.05)
+    blur = _put(cap, disc, blur_ink, 0.0031)
+    blur.name = "SpinBlur"
+    blur.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    blur.visible = false
+
+
+# Share of the circle at each of 'bins' radii (0..25 mm) inside the wings.
+static func coverage(outline: PackedVector2Array, extra: PackedVector2Array, count: int, bins: int) -> PackedFloat32Array:
+    var out := PackedFloat32Array()
+    var samples := 240
+    for b in bins:
+        var r := (b + 0.5) / bins * 0.025
+        var inside := 0
+        for s in samples:
+            var p := Vector2.from_angle(TAU * s / samples) * r
+            if Geometry2D.is_point_in_polygon(p, outline) or (not extra.is_empty()
+                    and Geometry2D.is_point_in_polygon(p.rotated(-PI / count), extra)):
+                inside += 1
+        out.append(minf(1.0, float(inside) * count / samples))
+    return out
+
+
+static func _sample(cover: PackedFloat32Array, r: float) -> float:
+    var f := r / 0.025 * cover.size() - 0.5
+    if f < 0 or f > cover.size() - 1:
+        return 0.0
+    var k := int(f)
+    return lerpf(cover[k], cover[mini(k + 1, cover.size() - 1)], f - k)
+
+
+# Show one frame of spin. 'body_turn' is how far the top turned about its
+# axis since the last frame and 'rpm' its spin. Wings shown never move more
+# than STROBE_LIMIT of a wing gap per frame, in the true direction, so they
+# do not seem to stand still or run backwards; above BLUR_RPM they fade into
+# the blur disc. Only this visual turns: the body and its physics do not.
+func spin_view(body_turn: float, rpm: float) -> void:
+    var limit := STROBE_LIMIT * TAU / wing_count
+    var shown := clampf(body_turn, -limit, limit)
+    view_turn = wrapf(view_turn + shown - body_turn, -PI, PI)
+    rotation.y = view_turn
+    var amount := smoothstep(BLUR_RPM.x, BLUR_RPM.y, absf(rpm))
+    if blur:
+        blur.visible = amount > 0.01
+        blur_ink.albedo_color.a = amount * BLUR_ALPHA
+    for node in spinning:
+        node.visible = amount < 0.97
+
+
+func rest() -> void:
+    spin_view(0.0, 0.0)
+    view_turn = 0.0
+    rotation.y = 0.0
 
 
 func _build_lock(lock: Node3D, i: int, blades: int, height: float) -> void:

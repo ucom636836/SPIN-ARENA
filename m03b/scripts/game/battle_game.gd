@@ -402,6 +402,30 @@ func skill_auto(i: int, t: float) -> bool:
     return CpuTactics.should_cast(self, t)
 
 
+# M8.0: turn each top's visual model by how far the top really turned in the
+# physics steps of this frame (slow motion included); see Assembly.spin_view.
+var _spin_frame := 0
+
+func _show_spin() -> void:
+    var frames := Engine.get_physics_frames()
+    var steps := frames - _spin_frame
+    _spin_frame = frames
+    if autoplay or _benchmark:
+        return
+    for top in [player, cpu]:
+        var model: Workshop.Assembly = workshops[top].preview
+        if not model.visible:
+            continue
+        if phase == Phase.AIM or pending_launch:
+            model.rest()
+            continue
+        if top.freeze:   # held after a burst or exit: keep the last look
+            continue
+        var axis: Vector3 = top.global_basis.orthonormalized().y
+        var omega: float = top._true_omega.dot(axis)
+        model.spin_view(omega * steps / test.physics_hz, omega * 60.0 / TAU)
+
+
 func _effects_wanted() -> bool:
     return not autoplay and not _benchmark and not _no_fx and game_settings.effects
 
@@ -902,6 +926,9 @@ func _paint_top(top: DiagnosticTop, color: Color) -> void:
     var patterns := Node3D.new()
     patterns.name = "Patterns"
     top.add_child(patterns)
+    # M8.0: every type is drawn as its parts since M7.4; a top that keeps the
+    # balance preset never passes _apply_type, so start hidden here.
+    patterns.hide()
     for i in TOP_IDS.size():
         var face := Node3D.new()
         patterns.add_child(face)
@@ -1389,6 +1416,8 @@ func _depart(u: float, top: DiagnosticTop, start: Vector3, v: Vector3, pocket: b
     if not pocket:
         pos.y += 0.15 * u * (1.0 - u)
     top.global_position = pos
+    if fx and top.visible:
+        fx.trail(0 if top == player else 1, top.global_transform)
     if u >= 1.0:
         top.hide()
 
@@ -1407,8 +1436,9 @@ func _scatter(mask: int) -> void:
         model.global_position = Vector3(top.global_position.x, 0, top.global_position.z)
         model.build(ids, Workshop.HEIGHT_MM[ids.y] * 0.001, Workshop.SPOKES[ids.x],
             Workshop.BLADES[ids.y], Color(Workshop.COLORS[ids.x]), w.team)
+        var view: Transform3D = top.global_transform * w.preview.transform
         for piece in model.pieces:
-            piece.global_transform = top.global_transform * piece.transform
+            piece.global_transform = view * piece.transform
         top.hide()
         model.scatter(0.0 if i == 0 else PI)
 
@@ -1425,6 +1455,12 @@ func _end_battle() -> void:
         if is_instance_valid(effect):
             effect.hide()
     _settle_showcase()
+    if fx:
+        # M8.0: mark how the round ended at the losing top(s).
+        for i in 2:
+            if judge.winner == 0 or judge.winner == 2 - i:
+                var loser: DiagnosticTop = player if i == 0 else cpu
+                fx.finish(judge.reason, loser.global_position, i)
     # Slow only the visual departure and debris after the deciding tick.
     if fx and (not departures.is_empty() or not debris.is_empty()):
         fx.speed = BattleFX.FINISH_SPEED
@@ -1533,6 +1569,7 @@ func _shot(tag: String) -> void:
 func _process(delta: float) -> void:
     if studio != null:
         return
+    _show_spin()
     if audio:
         if phase == Phase.AIM and (charging or p2_charging):
             audio.sustain("charge", 0.7 + (charge if charging else p2_charge) * 1.7)

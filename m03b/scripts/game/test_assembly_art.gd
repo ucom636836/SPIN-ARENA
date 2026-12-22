@@ -14,6 +14,8 @@ func bounds(group: Node3D) -> Vector2:
     var reach := 0.0
     var low := INF
     for node in group.find_children("*", "MeshInstance3D", true, false):
+        if node.name == "SpinBlur":   # M8.0: a square picture, clear beyond the wings
+            continue
         var to_group: Transform3D = group.global_transform.affine_inverse() * node.global_transform
         for v in node.mesh.get_faces():
             var p: Vector3 = to_group * v

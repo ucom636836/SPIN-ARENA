@@ -12,6 +12,8 @@ var surface := ImmediateMesh.new()
 var waves: Array[Dictionary] = []
 var sparks: Array[Dictionary] = []
 var echoes: Array[Dictionary] = []
+var dust: Array[Dictionary] = []
+const DUST := Color("8b98a6")
 var next_echo := [0.0, 0.0]
 var next_hit := 0.0
 var speed := 1.0
@@ -36,6 +38,7 @@ func reset() -> void:
     waves.clear()
     sparks.clear()
     echoes.clear()
+    dust.clear()
     next_echo.fill(0.0)
     next_hit = 0.0
     speed = 1.0
@@ -53,9 +56,43 @@ func impact(point: Vector3, strength: float, t: float) -> void:
         var a := i * 2.39996 + t * 17
         var v := Vector3(cos(a), 0.3 + 0.16 * (i % 4), sin(a))
         v *= (0.18 + power * 0.22) * (0.75 + 0.12 * (i % 5))
-        sparks.append({"origin": point, "v": v, "age": 0.0, "life": 0.12 + 0.023 * (i % 5)})
+        var spark := {"origin": point, "v": v, "age": 0.0, "life": 0.12 + 0.023 * (i % 5)}
+        if i % 3 == 2:   # M8.0: a share of each hit's sparks in the teams' colours
+            spark.tint = COLORS[i % 2]
+        sparks.append(spark)
     while sparks.size() > 96:
         sparks.pop_front()
+
+# M8.0: how a round ends, drawn at the loser ('point' on the floor).
+func finish(kind: String, point: Vector3, team: int) -> void:
+    var floor_point := Vector3(point.x, 0.0015, point.z)
+    match kind:
+        "fall", "stop", "both_fall":
+            dust.append({"origin": floor_point, "age": 0.0, "life": 0.9, "reach": 0.055})
+            for i in 14:
+                var a := i * 2.39996
+                var v := Vector3(cos(a) * 0.16, 0.12 + 0.04 * (i % 3), sin(a) * 0.16)
+                sparks.append({"origin": floor_point, "v": v, "age": 0.0, "life": 0.35 + 0.03 * (i % 4), "tint": DUST})
+        "burst", "both_burst":
+            for k in 2:
+                waves.append({"origin": point, "power": 1.0, "age": -0.06 * k, "life": 0.3})
+            for i in 24:
+                var a := i * 2.39996
+                var v := Vector3(cos(a), 0.4 + 0.1 * (i % 4), sin(a)) * (0.42 + 0.05 * (i % 5))
+                sparks.append({"origin": point, "v": v, "age": 0.0, "life": 0.2 + 0.03 * (i % 5),
+                    "tint": COLORS[team] if i % 2 == 0 else Color.WHITE})
+        _:
+            return
+    while sparks.size() > 120:
+        sparks.pop_front()
+
+# M8.0: an afterimage on a top's way out of the arena (exits).
+func trail(team: int, pose: Transform3D) -> void:
+    var basis := pose.basis.orthonormalized()
+    echoes.append({"center": pose.origin + basis.y * DiagnosticTop.BODY_Y,
+        "x": basis.x, "z": basis.z, "team": team, "age": 0.0, "life": 0.22})
+    if echoes.size() > 40:
+        echoes.pop_front()
 
 func trace(team: int, pose: Transform3D, t: float) -> void:
     if t < next_echo[team]:
@@ -130,29 +167,55 @@ func _spark(s: Dictionary) -> void:
     var p: Vector3 = s.origin + v * t + Vector3.DOWN * 1.8 * t * t
     var axis := (v + Vector3.DOWN * 3.6 * t).normalized()
     var width := axis.cross(Vector3.UP).normalized() * 0.0014 * fade
-    surface.surface_set_color(Color(1, 0.36 + 0.62 * fade, 0.08 + 0.53 * fade, fade))
+    if s.has("tint"):
+        surface.surface_set_color(Color(s.tint, fade))
+    else:
+        surface.surface_set_color(Color(1, 0.36 + 0.62 * fade, 0.08 + 0.53 * fade, fade))
     _quad(p + axis * 0.003, p + width, p - axis * 0.012 * fade, p - width)
     var core := axis.cross(width) * 0.62
     surface.surface_set_color(Color(1.0, 0.98, 0.84, fade * fade))
     _quad(p + axis * 0.004, p + core, p - axis * 0.006 * fade, p - core)
 
+# A low ring of dust rolling out over the floor, thick then thin.
+func _dust(d: Dictionary) -> void:
+    var u: float = d.age / d.life
+    var fade := 1.0 - u
+    var radius: float = 0.012 + d.reach * (1.0 - fade * fade * fade)
+    var width := 0.016 * fade + 0.003
+    var center: Vector3 = d.origin
+    var lift := Vector3.UP * 0.004 * (1.0 - fade)
+    for i in WAVE_SEGMENTS:
+        var a := WAVE_STEP * i
+        var b := a + WAVE_STEP
+        var left := Vector3(cos(a), 0, sin(a))
+        var right := Vector3(cos(b), 0, sin(b))
+        surface.surface_set_color(Color(DUST, 0.75 * fade))
+        _quad(center + left * radius + lift, center + right * radius + lift,
+            center + right * (radius - width), center + left * (radius - width))
+
+func _idle() -> bool:
+    return echoes.is_empty() and sparks.is_empty() and waves.is_empty() and dust.is_empty()
+
 func advance(delta: float) -> void:
-    if echoes.is_empty() and sparks.is_empty() and waves.is_empty():
+    if _idle():
         return
     surface.clear_surfaces()
     var age_step := delta * speed
-    for group in [echoes, sparks, waves]:
+    for group in [echoes, sparks, waves, dust]:
         for i in range(group.size() - 1, -1, -1):
             group[i].age += age_step
             if group[i].age >= group[i].life:
                 group.remove_at(i)
-    if echoes.is_empty() and sparks.is_empty() and waves.is_empty():
+    if _idle():
         return
     surface.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+    for d in dust:
+        _dust(d)
     for e in echoes:
         _echo(e)
     for w in waves:
-        _wave(w)
+        if w.age >= 0.0:
+            _wave(w)
     for s in sparks:
         _spark(s)
     surface.surface_end()
