@@ -121,12 +121,11 @@ func run() -> void:
     paused = false
 
     # no_fx: no presentation at all.
-    var saved_fx = game.fx
-    game.fx = null
+    game._no_fx = true
     game._new_battle()
     await process_frame
-    check(game.showcase.is_empty(), "no_fx")
-    game.fx = saved_fx
+    check(game.showcase.is_empty() and game.fx == null and game.director == null, "no_fx")
+    game._no_fx = false
 
     # Mute silences the presentation channels.
     game.audio.muted = true

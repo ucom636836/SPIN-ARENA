@@ -4,6 +4,9 @@ signal started(league: bool, level: int)
 signal resumed
 signal camera_changed(mode: int)
 signal saved_highlight_requested
+signal display_changed          # M6.9: window, V-Sync or frame cap changed
+signal effects_changed(on: bool)
+signal perf_changed(on: bool)
 
 const LEVELS := ["入門", "標準", "挑戰"]
 const MODES := ["搶四分賽", "經典單局"]
@@ -20,6 +23,19 @@ var camera_available := false
 var camera_choice: OptionButton
 var camera_tip: Label
 var replay_tip: Label
+const GameSettings := preload("res://scripts/game/game_settings.gd")
+var game_settings              # M6.9: GameSettings; null in tests without it
+var effects_locked := false     # started with -- no_fx
+var prefs: VBoxContainer
+var prefs_button: Button
+var prefs_back: Button
+var prefs_note: Label
+var screen_choice: OptionButton
+var size_choice: OptionButton
+var fps_choice: OptionButton
+var vsync_check: CheckButton
+var effects_check: CheckButton
+var perf_check: CheckButton
 const CAMERA_TIPS := [
     "震動、拉近與慢動作。",
     "降低震動與拉近幅度，不啟用慢動作。",
@@ -155,7 +171,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    6.8", 16, "ffbd80")
+    _label(banner, "競技場    /    6.9", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -190,37 +206,6 @@ func _ready() -> void:
         levels.append(b)
     tip = _label(settings, "", 15, "ffcd79")
     row = _row(settings)
-    for pair in [["音樂", "Music"], ["音效", "SFX"]]:
-        var name := _label(row, pair[0], 15, "a4bed9")
-        name.custom_minimum_size.x = 40
-        var slider := HSlider.new()
-        slider.max_value = 100
-        slider.step = 5
-        slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-        slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-        slider.value = jukebox.volume[pair[1]] * 100.0 if jukebox else 0.0
-        slider.editable = jukebox != null
-        slider.value_changed.connect(_volume.bind(pair[1]))
-        row.add_child(slider)
-        sliders.append(slider)
-    # Camera effects share the volume row so the menu fits 960 × 540.
-    var camera_label := _label(row, "鏡頭", 15, "a4bed9")
-    camera_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-    camera_choice = OptionButton.new()
-    camera_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    camera_choice.custom_minimum_size.y = 32
-    for title in ["完整", "柔和", "關閉"]:
-        camera_choice.add_item(title)
-    var selected: int = camera_preferences.mode if camera_available and camera_preferences != null else 2
-    camera_choice.select(selected)
-    camera_choice.disabled = not camera_available
-    camera_choice.item_selected.connect(_choose_camera)
-    row.add_child(camera_choice)
-    camera_choice.tooltip_text = "鏡頭效果：" + (CAMERA_TIPS[selected] if camera_available else "此模式未啟用鏡頭效果。")
-    camera_tip = _label(settings, "", 14, "ffab99")   # shown only when saving fails
-    camera_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-    camera_tip.hide()
-    row = _row(settings)
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)
     row = _row(settings)
@@ -230,9 +215,11 @@ func _ready() -> void:
     _button(row, "任務與成就", _open_tasks)
     stats_button = _button(row, "生涯戰績", _records.bind(0))
     help = _button(row, "操作教學", _guide.bind(true))
+    prefs_button = _button(row, "設定", _prefs.bind(true))
     _button(row, "離開遊戲", get_tree().quit)
     replay_tip = _label(settings, "", 14, "a4bed9")
     replay_tip.hide()
+    _prefs_page(box)
     box.add_child(records)
     records.hide()
     box.add_child(shop)
@@ -262,7 +249,7 @@ func _ready() -> void:
             "單人    方向鍵調整方向及轉速，空白鍵蓄力，放開發射。",
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
             "M           聲音開關    C 切換鏡頭    Esc    暫停並開啟選單",
-            "選單可分別調整音樂和音效音量，設定會保存。F3 顯示效能。",
+            "畫面、音量、鏡頭與特效在「設定」調整並保存。F3 顯示效能。",
             "Z（P1）或 O（P2）預約技能，滿能量施放，每局一次。"]:
         _label(guide, line, 17)
     back = _button(guide, "返回選單", _guide.bind(false), true)
@@ -297,6 +284,7 @@ func open(league: bool, difficulty: int, continuing: bool, duel := false, index 
     start.text = "重開比賽（清除比分）" if continuing else "開始對戰"
     show()
     show_replay_tip("")
+    prefs.hide()
     _guide(false)
     if continuing:
         resume.grab_focus()
@@ -340,6 +328,8 @@ func _input(event: InputEvent) -> void:
             _shop(false)
         elif guide.visible:
             _guide(false)
+        elif prefs.visible:
+            _prefs(false)
         elif resume.visible:
             _resume()
 
@@ -485,3 +475,156 @@ func _records(page: int) -> void:
     next.disabled = page + 1 >= pages
     var back := _button(nav, "返回選單", _close_records)
     back.grab_focus()
+
+# ========================================
+# M6.9 settings page
+# ========================================
+
+func _choice(row: HBoxContainer, title: String, items: Array, action: Callable) -> OptionButton:
+    var name := _label(row, title, 15, "a4bed9")
+    name.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    var choice := OptionButton.new()
+    choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    choice.custom_minimum_size.y = 32
+    for item in items:
+        choice.add_item(item)
+    choice.item_selected.connect(action)
+    row.add_child(choice)
+    return choice
+
+
+func _check(row: HBoxContainer, title: String, action: Callable) -> CheckButton:
+    var check := CheckButton.new()
+    check.text = title
+    check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    check.add_theme_font_size_override("font_size", 15)
+    check.toggled.connect(action)
+    row.add_child(check)
+    return check
+
+
+func _prefs_page(box: VBoxContainer) -> void:
+    prefs = VBoxContainer.new()
+    box.add_child(prefs)
+    prefs.hide()
+    prefs.add_theme_constant_override("separation", 8)
+    _label(prefs, "設定", 23)
+    _label(prefs, "顯示", 15, "ffbd80")
+    var row := _row(prefs)
+    screen_choice = _choice(row, "畫面", ["視窗", "全螢幕"], _set_screen)
+    var sizes: Array = []
+    for size in GameSettings.SIZES:
+        sizes.append("%d × %d" % [size.x, size.y])
+    size_choice = _choice(row, "視窗大小", sizes, _set_size)
+    row = _row(prefs)
+    vsync_check = _check(row, "垂直同步", _set_vsync)
+    fps_choice = _choice(row, "幀率上限", ["30", "60", "120", "無上限"], _set_fps)
+    _label(prefs, "聲音", 15, "ffbd80")
+    row = _row(prefs)
+    for pair in [["音樂", "Music"], ["音效", "SFX"]]:
+        var name := _label(row, pair[0], 15, "a4bed9")
+        name.custom_minimum_size.x = 40
+        var slider := HSlider.new()
+        slider.max_value = 100
+        slider.step = 5
+        slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+        slider.value = jukebox.volume[pair[1]] * 100.0 if jukebox else 0.0
+        slider.editable = jukebox != null
+        slider.value_changed.connect(_volume.bind(pair[1]))
+        row.add_child(slider)
+        sliders.append(slider)
+    _label(prefs, "效果", 15, "ffbd80")
+    row = _row(prefs)
+    camera_choice = _choice(row, "鏡頭", ["完整", "柔和", "關閉"], _choose_camera)
+    effects_check = _check(row, "戰鬥特效", _set_effects)
+    perf_check = _check(row, "效能顯示（F3）", _set_perf)
+    camera_tip = _label(prefs, "", 14, "ffab99")   # shown only when saving fails
+    camera_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    camera_tip.hide()
+    prefs_note = _label(prefs, "", 14, "a4bed9")
+    prefs_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    prefs_back = _button(prefs, "返回選單", _prefs.bind(false), true)
+    set_effects_available(camera_available)
+    _sync_prefs()
+
+
+func _sync_prefs() -> void:
+    var usable := game_settings != null
+    for control in [screen_choice, size_choice, fps_choice, vsync_check, effects_check, perf_check]:
+        control.disabled = not usable
+    if not usable:
+        return
+    screen_choice.select(1 if game_settings.fullscreen else 0)
+    size_choice.select(game_settings.size_index)
+    size_choice.disabled = game_settings.fullscreen
+    fps_choice.select(game_settings.fps_index)
+    vsync_check.set_pressed_no_signal(game_settings.vsync)
+    effects_check.set_pressed_no_signal(game_settings.effects and not effects_locked)
+    effects_check.disabled = effects_locked
+    effects_check.tooltip_text = "以 -- no_fx 啟動，本次停用。" if effects_locked else "碰撞火花、入場、必殺技演出與鏡頭效果。下一局生效。"
+    perf_check.set_pressed_no_signal(game_settings.perf)
+
+
+# Camera effects need the effects director; it exists only while effects are on.
+func set_effects_available(on: bool) -> void:
+    camera_available = on
+    if camera_choice == null:
+        return
+    var mode_now: int = camera_preferences.mode if on and camera_preferences != null else 2
+    camera_choice.select(mode_now)
+    camera_choice.disabled = not on
+    camera_choice.tooltip_text = "鏡頭效果：" + (CAMERA_TIPS[mode_now] if on else "戰鬥特效關閉時不使用鏡頭效果。")
+
+
+func _prefs(active: bool) -> void:
+    settings.visible = not active
+    prefs.visible = active
+    if active:
+        _sync_prefs()
+        prefs_note.text = ""
+        prefs_back.grab_focus()
+    else:
+        prefs_button.grab_focus()
+
+
+func _store(note: String) -> void:
+    _sound("press")
+    prefs_note.text = note if game_settings.save() else "無法儲存設定，本次仍會套用。"
+
+
+func _set_screen(index: int) -> void:
+    game_settings.fullscreen = index == 1
+    size_choice.disabled = game_settings.fullscreen
+    _store("設定已保存。")
+    display_changed.emit()
+
+
+func _set_size(index: int) -> void:
+    game_settings.size_index = index
+    _store("設定已保存。")
+    display_changed.emit()
+
+
+func _set_vsync(on: bool) -> void:
+    game_settings.vsync = on
+    _store("設定已保存。")
+    display_changed.emit()
+
+
+func _set_fps(index: int) -> void:
+    game_settings.fps_index = index
+    _store("設定已保存。")
+    display_changed.emit()
+
+
+func _set_effects(on: bool) -> void:
+    game_settings.effects = on
+    _store("戰鬥特效設定已保存，下一局生效。")
+    effects_changed.emit(on)
+
+
+func _set_perf(on: bool) -> void:
+    game_settings.perf = on
+    _store("設定已保存。")
+    perf_changed.emit(on)

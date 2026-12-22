@@ -76,6 +76,8 @@ var studio: Studio
 const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
 var menu: ArenaMenu
 var camera_preferences := preload("res://scripts/game/camera_preferences.gd").new()
+var game_settings := preload("res://scripts/game/game_settings.gd").new()   # M6.9
+var _no_fx := false
 const Venue := preload("res://scripts/game/venue.gd")
 const Skills := preload("res://scripts/game/skills.gd")
 var skills := Skills.new()
@@ -289,8 +291,13 @@ func _ready() -> void:
     autoplay = args.has("autoplay")
     league = not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
+    _no_fx = args.has("no_fx")
     if not autoplay and not _benchmark:
         camera_preferences.load_settings()
+        # Headless runs (tests) keep the defaults so a player's settings cannot change them.
+        if DisplayServer.get_name() != "headless":
+            game_settings.load_settings()
+            game_settings.apply(get_window(), game_settings.stored)
         audio = BattleAudio.new()
         audio.muted = args.has("mute")
         add_child(audio)
@@ -298,12 +305,7 @@ func _ready() -> void:
         jukebox.source = _music_track
         add_child(jukebox)
         jukebox.set_muted(audio.muted)
-        if not args.has("no_fx"):
-            fx = BattleFX.new()
-            add_child(fx)
-            director = Director.new()
-            add_child(director)
-            director.set_mode(camera_preferences.mode)
+        _apply_effects()
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -340,7 +342,10 @@ func _ready() -> void:
         menu.jukebox = jukebox
         menu.camera_preferences = camera_preferences
         menu.camera_available = director != null
+        menu.game_settings = game_settings
+        menu.effects_locked = _no_fx
         menu.camera_changed.connect(_set_camera_effects)
+        menu.display_changed.connect(func(): game_settings.apply(get_window()))
         add_child(menu)
         menu.saved_highlight_requested.connect(_open_saved_highlight)
         var top_layer := CanvasLayer.new()
@@ -350,10 +355,47 @@ func _ready() -> void:
         perf = PerfOverlay.new()
         perf.game = self
         top_layer.add_child(perf)
+        perf.visible = game_settings.perf
+        perf.visibility_changed.connect(_perf_toggled)
+        menu.perf_changed.connect(func(on: bool): perf.visible = on)
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
         if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):
             _open_menu(false)
+
+
+# M6.9: battle effects and the camera director follow the settings page. They
+# change only between rounds, after the entrances and skill art are cleared.
+func _effects_wanted() -> bool:
+    return not autoplay and not _benchmark and not _no_fx and game_settings.effects
+
+
+func _apply_effects() -> void:
+    var want := _effects_wanted()
+    if want and fx == null:
+        fx = BattleFX.new()
+        add_child(fx)
+        director = Director.new()
+        add_child(director)
+        director.set_mode(camera_preferences.mode)
+    elif not want and fx != null:
+        director.stop()
+        director.free()   # _exit_tree restores the physics step cap
+        director = null
+        fx.free()
+        fx = null
+    if menu:
+        menu.set_effects_available(director != null)
+
+
+func _perf_toggled() -> void:
+    if game_settings.perf == perf.visible:
+        return
+    game_settings.perf = perf.visible
+    if menu and menu.perf_check:
+        menu.perf_check.set_pressed_no_signal(perf.visible)
+    if game_settings.stored or DisplayServer.get_name() != "headless":
+        game_settings.save()
 
 
 func _set_camera_effects(mode: int) -> void:
@@ -918,6 +960,8 @@ func _new_battle(restart := false) -> void:
         overlay.free()
     skill_screen.clear()
     _clear_showcase()
+    if menu or fx:
+        _apply_effects()
     if director:
         director.stop()
     skills = Skills.new()
