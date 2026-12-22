@@ -2,6 +2,7 @@ extends CanvasLayer
 
 signal started(league: bool, level: int)
 signal resumed
+signal camera_changed(mode: int)
 
 const LEVELS := ["入門", "標準", "挑戰"]
 const MODES := ["搶四分賽", "經典單局"]
@@ -13,6 +14,15 @@ const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射
 var cup := false
 var jukebox: Node            # M6.3: interface sounds and volumes; null in tests without audio
 var sliders: Array[HSlider] = []
+var camera_preferences
+var camera_available := false
+var camera_choice: OptionButton
+var camera_tip: Label
+const CAMERA_TIPS := [
+    "震動、拉近與慢動作。",
+    "降低震動與拉近幅度，不啟用慢動作。",
+    "關閉震動、撞擊拉近與慢動作，仍可切換跟隨鏡頭。"
+]
 var career := false
 var profile := preload("res://scripts/game/career.gd").new()
 var local_duel := false
@@ -84,6 +94,18 @@ func _volume(value: float, bus: String) -> void:
         jukebox.set_volume(bus, value / 100.0)
         _sound("slide")
 
+func _choose_camera(index: int) -> void:
+    if not camera_available or camera_preferences == null:
+        return
+    if not camera_preferences.save_mode(index):
+        camera_choice.select(camera_preferences.mode)
+        camera_tip.text = "無法儲存鏡頭設定，已保留原設定。"
+        return
+    camera_tip.text = CAMERA_TIPS[index]
+    camera_changed.emit(index)
+    _sound("press")
+
+
 func _row(parent: Control) -> HBoxContainer:
     var row := HBoxContainer.new()
     row.add_theme_constant_override("separation", 10)
@@ -124,7 +146,7 @@ func _ready() -> void:
     var banner := _row(box)
     var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
     brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    6.4", 16, "ffbd80")
+    _label(banner, "競技場    /    6.5", 16, "ffbd80")
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -172,6 +194,21 @@ func _ready() -> void:
         slider.value_changed.connect(_volume.bind(pair[1]))
         row.add_child(slider)
         sliders.append(slider)
+    row = _row(settings)
+    var camera_label := _label(row, "鏡頭效果", 15, "a4bed9")
+    camera_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+    camera_choice = OptionButton.new()
+    camera_choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    camera_choice.custom_minimum_size.y = 32
+    for title in ["完整", "柔和", "關閉"]:
+        camera_choice.add_item(title)
+    var selected: int = camera_preferences.mode if camera_available and camera_preferences != null else 2
+    camera_choice.select(selected)
+    camera_choice.disabled = not camera_available
+    camera_choice.item_selected.connect(_choose_camera)
+    row.add_child(camera_choice)
+    camera_tip = _label(settings, CAMERA_TIPS[selected] if camera_available else "此模式未啟用鏡頭效果。", 14, "a4bed9")
+    camera_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
     row = _row(settings)
     resume = _button(row, "繼續對戰", _resume, true)
     start = _button(row, "開始對戰", _start, true)

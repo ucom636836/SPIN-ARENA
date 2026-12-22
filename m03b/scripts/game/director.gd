@@ -19,7 +19,15 @@ const RECOVER_S := 0.25          # real seconds from slow back to normal
 const MAX_SHAKE := 0.006         # m
 const MAX_KICK := 7.0            # degrees of field of view
 
+enum Mode { FULL, SOFT, OFF }
+const SOFT_SCALE := 0.35
+var mode := Mode.FULL
 var shake := 0.0
+
+func set_mode(value: int) -> void:
+    stop()
+    mode = value if value in [Mode.FULL, Mode.SOFT, Mode.OFF] else Mode.FULL
+
 var kick := 0.0
 var slow_scale := 1.0
 var speed := 1.0               # share of real time the physics keeps up with
@@ -39,15 +47,21 @@ func _ready() -> void:
 
 
 func impact(dv: float) -> void:
-    shake = maxf(shake, clampf(dv * 0.0025, 0.0, MAX_SHAKE))
-    kick = maxf(kick, clampf(dv * 2.5, 0.0, MAX_KICK))
-    if dv >= HARD_HIT_DV:
+    if mode == Mode.OFF:
+        return
+    var scale := SOFT_SCALE if mode == Mode.SOFT else 1.0
+    shake = maxf(shake, clampf(dv * 0.0025, 0.0, MAX_SHAKE) * scale)
+    kick = maxf(kick, clampf(dv * 2.5, 0.0, MAX_KICK) * scale)
+    if mode == Mode.FULL and dv >= HARD_HIT_DV:
         _slow(HIT_SLOW, HIT_SLOW_MS)
 
 
 func skill() -> void:
-    kick = maxf(kick, 5.0)
-    _slow(SKILL_SLOW, SKILL_SLOW_MS)
+    if mode == Mode.OFF:
+        return
+    kick = maxf(kick, 5.0 * (SOFT_SCALE if mode == Mode.SOFT else 1.0))
+    if mode == Mode.FULL:
+        _slow(SKILL_SLOW, SKILL_SLOW_MS)
 
 
 func _slow(scale: float, ms: int) -> void:

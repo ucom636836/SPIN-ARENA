@@ -75,6 +75,7 @@ const Studio := preload("res://scripts/game/studio.gd")
 var studio: Studio
 const ArenaMenu := preload("res://scripts/game/arena_menu.gd")
 var menu: ArenaMenu
+var camera_preferences := preload("res://scripts/game/camera_preferences.gd").new()
 const Venue := preload("res://scripts/game/venue.gd")
 const Skills := preload("res://scripts/game/skills.gd")
 var skills := Skills.new()
@@ -285,6 +286,7 @@ func _ready() -> void:
     league = not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
     if not autoplay and not _benchmark:
+        camera_preferences.load_settings()
         audio = BattleAudio.new()
         audio.muted = args.has("mute")
         add_child(audio)
@@ -297,6 +299,7 @@ func _ready() -> void:
             add_child(fx)
             director = Director.new()
             add_child(director)
+            director.set_mode(camera_preferences.mode)
     battles_left = int(args.get("battles", "1"))
     shots_dir = str(args.get("shots", ""))
     aim_hold_s = float(args.get("aim", "1.0" if not shots_dir.is_empty() else "0.0"))
@@ -330,11 +333,19 @@ func _ready() -> void:
     if not autoplay and not _benchmark:
         menu = ArenaMenu.new()
         menu.jukebox = jukebox
+        menu.camera_preferences = camera_preferences
+        menu.camera_available = director != null
+        menu.camera_changed.connect(_set_camera_effects)
         add_child(menu)
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
         if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):
             _open_menu(false)
+
+
+func _set_camera_effects(mode: int) -> void:
+    if director:
+        director.set_mode(mode)
 
 
 func _open_menu(continuing := true) -> void:
