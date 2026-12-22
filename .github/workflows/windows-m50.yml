@@ -1,4 +1,4 @@
-name: SPIN ARENA M7.2 Windows
+name: SPIN ARENA M7.3 Windows
 on:
   workflow_dispatch:
   push:
@@ -22,7 +22,7 @@ jobs:
         run: python m03b/scripts/game/package_windows.py
       - uses: actions/upload-artifact@v6
         with:
-          name: SPIN-ARENA-M7.2-Win64
-          path: SPIN-ARENA-M7.2-Win64/
+          name: SPIN-ARENA-M7.3-Win64
+          path: SPIN-ARENA-M7.3-Win64/
           if-no-files-found: error
           retention-days: 30
