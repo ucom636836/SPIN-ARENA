@@ -79,6 +79,12 @@ func _label(parent: Control, text: String, size: int, color := "e5efff") -> Labe
     parent.add_child(label)
     return label
 
+# The heading of the panel or of one of its pages: centred, the text below stays left.
+func _title(parent: Control, text: String, size: int, color := "e5efff") -> Label:
+    var label := _label(parent, text, size, color)
+    label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    return label
+
 func _style(color: String, border: String) -> StyleBoxFlat:
     var style := StyleBoxFlat.new()
     style.bg_color = Color(color)
@@ -171,9 +177,13 @@ func _ready() -> void:
     box.add_theme_constant_override("separation", 10)
     panel.add_child(box)
     var banner := _row(box)
-    var brand := _label(banner, "SPIN  ARENA", 32, "55ece5")
-    brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-    _label(banner, "競技場    /    " + preload("res://scripts/game/version.gd").VERSION, 16, "ffbd80")
+    var spacer := Control.new()   # as wide as the version, so the name is centred
+    spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    banner.add_child(spacer)
+    var brand := _title(banner, "SPIN  ARENA", 32, "55ece5")
+    var version := _label(banner, "競技場    /    " + preload("res://scripts/game/version.gd").VERSION, 16, "ffbd80")
+    version.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    version.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
     var intro := create_tween()
     brand.modulate.a = 0.0
     intro.tween_property(brand, "modulate:a", 1.0, 0.42)
@@ -227,7 +237,7 @@ func _ready() -> void:
     records.hide()
     box.add_child(shop)
     shop.hide()
-    balance = _label(shop, "", 19, "ffcf79")
+    balance = _title(shop, "", 19, "ffcf79")
     row = _row(shop)
     for i in 3:
         var tab := _button(row, profile.Parts.LABELS[i], _catalog.bind(i))
@@ -244,7 +254,7 @@ func _ready() -> void:
     box.add_child(guide)
     guide.hide()
     guide.add_theme_constant_override("separation", 7)
-    _label(guide, "操作教學", 23)
+    _title(guide, "操作教學", 23)
     for line in ["Q / E     切換雙方陀螺          F / G     開啟各自工坊",
             "雙人 P1    A/D 瞄準，W/S 轉速，空白鍵蓄力",
             "雙人 P2    ←/→ 瞄準，↑/↓ 轉速，Enter 蓄力",
@@ -457,7 +467,7 @@ func _records(page: int) -> void:
     for child in records.get_children():
         records.remove_child(child)
         child.queue_free()
-    _label(records, "生涯累計    %d 場    %d 勝    %d 敗    勝率 %s" % [
+    _title(records, "生涯累計    %d 場    %d 勝    %d 敗    勝率 %s" % [
         profile.games, profile.wins, profile.games - profile.wins,
         profile.rate(profile.wins, profile.games)], 20, "ffcf79")
     _label(records, "近期勝率（最多 20 場）    " + profile.recent(), 17, "75ece4")
@@ -519,7 +529,7 @@ func _prefs_page(box: VBoxContainer) -> void:
     box.add_child(prefs)
     prefs.hide()
     prefs.add_theme_constant_override("separation", 8)
-    _label(prefs, "設定", 23)
+    _title(prefs, "設定", 23)
     _label(prefs, "顯示", 15, "ffbd80")
     var row := _row(prefs)
     screen_choice = _choice(row, "畫面", ["視窗", "全螢幕"], _set_screen)

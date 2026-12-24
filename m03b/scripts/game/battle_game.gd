@@ -701,7 +701,7 @@ func _build_world() -> void:
     rbox.add_child(result_label)
     result_detail = Label.new()
     result_detail.add_theme_font_size_override("font_size", 18)
-    result_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+    result_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
     rbox.add_child(result_detail)
     ui.add_child(result_panel)
     result_panel.visible = false
