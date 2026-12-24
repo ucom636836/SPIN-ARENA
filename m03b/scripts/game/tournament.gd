@@ -33,6 +33,12 @@ func _ready() -> void:
     hint.anchor_top = 0.81
     hint.modulate = Color("63eee1")
     hint.add_theme_font_size_override("font_size", 17)
+    # The text is left-aligned in a block as wide as its longest line, centred on the screen.
+    for label in [board, hint]:
+        label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+        label.anchor_left = 0.5
+        label.anchor_right = 0.5
+        label.grow_horizontal = Control.GROW_DIRECTION_BOTH
     hide()
 
 func begin(seed_value: int) -> void:
@@ -55,6 +61,13 @@ func present() -> void:
         banner.text = "冠軍    " + NAMES[champion]
         hint.text = "R 返回主選單    ·    電腦間場次為模擬結果"
     board.text = "\n".join(lines)
+    for label in [board, hint]:   # one width for both, so they share the left edge
+        label.custom_minimum_size.x = 0
+    var width := maxf(board.get_minimum_size().x, hint.get_minimum_size().x)
+    for label in [board, hint]:
+        label.custom_minimum_size.x = width
+        label.offset_left = -width * 0.5
+        label.offset_right = width * 0.5
     elapsed = 0
     show()
 
