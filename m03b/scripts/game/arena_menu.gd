@@ -9,12 +9,14 @@ signal effects_changed(on: bool)
 signal perf_changed(on: bool)
 
 const LEVELS := ["入門", "標準", "挑戰"]
-const MODES := ["搶四分賽", "經典單局"]
+const MODES := ["搶四分賽", "經典單局", "即時格鬥"]   # M9.0: the third is shown first
 const RULES := [
     "先拿 4 分獲勝。青色軌道可加速，避開紅色缺口。\n停轉、倒地或時間勝 1 分，出界、落袋或爆裂 2 分，衝刺落袋 3 分。",
-    "封閉式場地，單局定勝負。沒有加速軌和落袋區。\n讓對手先停轉或倒地。使用自訂零件時，也能以爆裂取勝。"
+    "封閉式場地，單局定勝負。沒有加速軌和落袋區。\n讓對手先停轉或倒地。使用自訂零件時，也能以爆裂取勝。",
+    "全程操控陀螺：WASD 移動、空白鍵衝刺、1 2 3 技能、R 終極技、Q E 道具。\n先讓對手裝甲歸零或停轉的一方獲勝。60 秒到時，裝甲比例高者勝。"
 ]
 const TIPS := ["瞄準誤差較大，轉速較低", "沿用原本的電腦發射設定", "瞄準較集中，轉速較高"]
+const BRAWL_TIPS := ["反應慢，傷害較低", "會閃避並靈活使用技能", "反應快，常用技能與閃避，傷害較高"]
 var cup := false
 var jukebox: Node            # M6.3: interface sounds and volumes; null in tests without audio
 var sliders: Array[HSlider] = []
@@ -189,6 +191,7 @@ func _ready() -> void:
         var b := _button(row, MODES[i], _mode.bind(i))
         b.toggle_mode = true
         modes.append(b)
+    row.move_child(modes[2], 0)
     row = _row(settings)
     for title in ["星環 · 標準", "冰川 · 低摩擦", "熔岩 · 高摩擦"]:
         var choice := _button(row, title, _field.bind(fields.size()))
@@ -240,7 +243,7 @@ func _ready() -> void:
     guide = VBoxContainer.new()
     box.add_child(guide)
     guide.hide()
-    guide.add_theme_constant_override("separation", 10)
+    guide.add_theme_constant_override("separation", 7)
     _label(guide, "操作教學", 23)
     for line in ["Q / E     切換雙方陀螺          F / G     開啟各自工坊",
             "雙人 P1    A/D 瞄準，W/S 轉速，空白鍵蓄力",
@@ -250,7 +253,9 @@ func _ready() -> void:
             "R            重打或進入下一局。搶四分賽按 N 重設比分。",
             "M           聲音開關    C 切換鏡頭    Esc    暫停並開啟選單",
             "畫面、音量、鏡頭與特效在「設定」調整並保存。F3 顯示效能。",
-            "Z（P1）或 O（P2）預約技能，滿能量施放，每局一次。"]:
+            "搶四分賽、經典單局    Z（P1）或 O（P2）預約技能，每局一次。",
+            "即時格鬥 P1    WASD 移動，空白鍵衝刺，1 2 3 技能，R 終極技，Q E 道具",
+            "即時格鬥 P2    方向鍵移動，Enter 衝刺，J K L 技能，I 終極技，U O 道具"]:
         _label(guide, line, 17)
     back = _button(guide, "返回選單", _guide.bind(false), true)
     hide()
@@ -262,6 +267,7 @@ func _opponent(duel: bool, tournament := false, tour := false) -> void:
     cup = tournament
     opponents[2].set_pressed_no_signal(cup)
     modes[1].disabled = cup or career
+    modes[2].disabled = cup or career
     _mode(0 if cup or career else mode)
     local_duel = duel
     opponents[0].set_pressed_no_signal(not duel and not cup and not career)
@@ -275,10 +281,10 @@ func _field(index: int) -> void:
     for i in fields.size():
         fields[i].set_pressed_no_signal(i == index)
 
-func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0, tournament := false, tour := false) -> void:
+func open(league: bool, difficulty: int, continuing: bool, duel := false, index := 0, tournament := false, tour := false, brawl := false) -> void:
     _field(index)
     _opponent(duel, tournament, tour)
-    _mode(0 if league else 1)
+    _mode(2 if brawl and not tournament and not tour else (0 if league else 1))
     _level(difficulty)
     resume.visible = continuing
     start.text = "重開比賽（清除比分）" if continuing else "開始對戰"
@@ -293,6 +299,7 @@ func open(league: bool, difficulty: int, continuing: bool, duel := false, index 
 
 func _mode(i: int) -> void:
     mode = i
+    _level(level)   # the tip depends on the rules
     rules.text = "單人淘汰賽，每輪搶 4 分。連勝三輪奪冠。\n其他場次由電腦模擬，對戰表按 R 繼續。" if cup else RULES[i]
     if career:
         rules.text = profile.summary() + "\n" + profile.route() + "\n" + profile.challenge_text() + "\n" + (profile.warning if profile.warning else "勝利晉級，敗北重挑。每場結算自動存檔。")
@@ -301,7 +308,7 @@ func _mode(i: int) -> void:
 
 func _level(i: int) -> void:
     level = i
-    tip.text = TIPS[i] + "　｜　新比賽生效"
+    tip.text = (BRAWL_TIPS if mode == 2 else TIPS)[i] + "　｜　新比賽生效"
     for j in levels.size():
         levels[j].set_pressed_no_signal(i == j)
 

@@ -36,6 +36,7 @@ func run() -> void:
     for frame in 4:
         await process_frame
     check(menu.help.get_global_rect().end.y <= 540, "menu fits")
+    menu.modes[0].pressed.emit()   # M9.0: the menu opens on the brawl
     menu.opponents[1].pressed.emit()
     check(not menu.difficulty_row.visible, "no CPU settings")
     menu.start.pressed.emit()

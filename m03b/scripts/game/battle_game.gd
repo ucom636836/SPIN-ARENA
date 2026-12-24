@@ -17,6 +17,8 @@ extends Node3D
 #   player_top=standard|low|high|stamina    cpu_top=standard|low|high|stamina
 #   seed=<n>       CPU seed of the first battle (default 1)
 #   level=0|1|2    CPU level (入門, 標準, 挑戰; default 1)
+#   brawl          real-time brawl rules (brawl.gd); with autoplay both sides
+#                  are steered by the CPU
 #   autoplay       the player's launch is chosen like the CPU's; battles
 #                  run without input and each result is printed
 #   battles=<n>    with autoplay: battles to run, then quit (default 1)
@@ -85,6 +87,13 @@ var _no_fx := false
 const Venue := preload("res://scripts/game/venue.gd")
 const Skills := preload("res://scripts/game/skills.gd")
 var skills := Skills.new()
+const Brawl := preload("res://scripts/game/brawl.gd")
+const BrawlFX := preload("res://scripts/game/brawl_fx.gd")
+const BrawlHUD := preload("res://scripts/game/brawl_hud.gd")
+var brawling := false          # M9.0: the match uses the real-time rules
+var brawl: Brawl               # this battle's state, from launch to the next round
+var brawl_art: BrawlFX
+var brawl_hud: BrawlHUD
 var skill_screen: Array[Control] = []
 var skill_art: Array[Node3D] = []
 const Showcase := preload("res://scripts/game/showcase.gd")
@@ -301,7 +310,8 @@ func _ready() -> void:
         return
     seed_value = int(args.get("seed", "1"))
     autoplay = args.has("autoplay")
-    league = not args.has("classic") and (not autoplay or args.has("league"))
+    brawling = args.has("brawl")
+    league = not brawling and not args.has("classic") and (not autoplay or args.has("league"))
     _benchmark = args.has("benchmark")
     _no_fx = args.has("no_fx")
     tactics = not args.has("legacy_cpu")
@@ -379,6 +389,7 @@ func _ready() -> void:
         menu.started.connect(_start_match)
         menu.resumed.connect(_resume_match)
         if args.has("menu") or (not args.has("quick") and get_tree().current_scene == self):
+            brawling = true   # M9.0: the menu first offers the real-time mode
             _open_menu(false)
 
 
@@ -490,7 +501,7 @@ func _open_menu(continuing := true) -> void:
         director.stop()
     battle_ui.hide()
     get_tree().paused = true
-    menu.open(league, difficulty, continuing, local_duel, field, cup != null, career)
+    menu.open(league, difficulty, continuing, local_duel, field, cup != null, career, brawling)
 
 
 func _sync_unlocks() -> void:
@@ -539,7 +550,8 @@ func _start_match(use_league: bool, level: int) -> void:
     aim_deg = 180.0
     spin_rpm = 1500.0
     field = menu.profile.wins % 3 if career else menu.field
-    league = use_league
+    brawling = menu.mode == 2 and not career and not cup
+    league = use_league and not brawling
     difficulty = menu.profile.difficulty() if career else level
     _resume_match()
     _new_battle(true)
@@ -821,7 +833,9 @@ func _update_gauges() -> void:
                 view.size = Vector2(h * 360 / 284, h)
                 view.position = Vector2(area.get_center().x - view.size.x / 2, area.position.y - h - 3)
                 view.refresh(top, str(w.parts) if w.active else str(index))
-        if not autoplay and phase != Phase.RESULT:
+        if brawling:
+            g.title.text += "\n" + " · ".join(Brawl.SKILLS[index].map(func(s): return s.name))
+        elif not autoplay and phase != Phase.RESULT:
             var side := 0 if top == player else 1
             var hotkey := "Z" if side == 0 else ("O" if local_duel else "自動")
             g.title.text += "\n" + skills.status(side, index, hotkey)
@@ -830,6 +844,7 @@ func _update_gauges() -> void:
         if g.picking != picking:
             g.picking = picking
             _fit_gauge.call_deferred(g.panel, g.right)
+        g.panel.visible = not brawling or phase == Phase.AIM   # its own display from the launch
         g.rpm.visible = not picking
         g.tilt.visible = not picking
         if picking:
@@ -1049,6 +1064,7 @@ func _new_battle(restart := false) -> void:
     for overlay in skill_screen:
         overlay.free()
     skill_screen.clear()
+    _clear_brawl()
     _clear_showcase()
     if menu or fx:
         _apply_effects()
@@ -1195,7 +1211,7 @@ func _present_round() -> void:
     var marks := []
     for i in 2:
         types.append(_type_label(player if i == 0 else cpu, roles[i]))
-        marks.append([Skills.NAMES[roles[i]], Skills.COLORS[roles[i]]])
+        marks.append([Brawl.SKILLS[roles[i]][Brawl.ULTIMATE].name if brawling else Skills.NAMES[roles[i]], Skills.COLORS[roles[i]]])
     var card := Showcase.VsScreen.new()
     battle_ui.add_child(card)
     battle_ui.move_child(card, 0)
@@ -1262,7 +1278,7 @@ func _celebrate() -> void:
     battle_ui.add_child(banner)
     battle_ui.move_child(banner, 0)
     banner.setup(i, "CHAMPION" if complete else "VICTORY", "%s  ·  %s  ·  %s" % [
-        first_name if i == 0 else second_name, _type_label(top, role), Skills.NAMES[role]],
+        first_name if i == 0 else second_name, _type_label(top, role), Brawl.SKILLS[role][Brawl.ULTIMATE].name if brawling else Skills.NAMES[role]],
         Showcase.TEAM[i], accent)
     showcase.append(banner)
     if top.visible:
@@ -1284,13 +1300,15 @@ func _launch() -> void:
         player_speed = lerpf(SPEED_MIN, SPEED_MAX, charge)
     var dir := Vector3(cos(deg_to_rad(aim_deg)), 0.0, -sin(deg_to_rad(aim_deg)))
     var cpu_dir := Vector3(cos(deg_to_rad(cpu_aim_deg)), 0.0, -sin(deg_to_rad(cpu_aim_deg)))
+    if brawling:
+        _begin_brawl()
     test.launch_offset_m = Vector2(START_RADIUS, 0.0)
     test.launch_tilt_deg = LAUNCH_TILT_DEG
-    test.launch_rpm = spin_rpm * launch_gain(player)
+    test.launch_rpm = spin_rpm * (1.0 if brawling else launch_gain(player))
     test.launch_linear_velocity = dir * player_speed
     test.top2_launch_offset_m = Vector2(-START_RADIUS, 0.0)
     test.top2_launch_tilt_deg = -LAUNCH_TILT_DEG
-    test.top2_launch_rpm = cpu_rpm * launch_gain(cpu)
+    test.top2_launch_rpm = cpu_rpm * (1.0 if brawling else launch_gain(cpu))
     test.top2_launch_linear_velocity = cpu_dir * cpu_speed
     for top in [player, cpu]:
         var w: Workshop = workshops[top]
@@ -1306,7 +1324,7 @@ func _launch() -> void:
             player.center_of_mass.y * 1000.0, cpu.center_of_mass.y * 1000.0])
     var first: Workshop = workshops[player]
     var second: Workshop = workshops[cpu]
-    burst.reset(first.active or second.active, Workshop.BLADES[first.parts.y], Workshop.BLADES[second.parts.y])
+    burst.reset(not brawling and (first.active or second.active), Workshop.BLADES[first.parts.y], Workshop.BLADES[second.parts.y])
     judge = BattleJudge.new(test)
     _max_arena_overlap = 0.0
     _max_top_overlap = 0.0
@@ -1319,6 +1337,83 @@ func _launch() -> void:
     if audio:
         audio.loop.stop()
         audio.cue("launch")
+
+
+# ========================================
+# M9.0 real-time brawl
+# ========================================
+
+# The launch sets the opening spin: 80 to 100 % of the gauge by the power bar.
+func _begin_brawl() -> void:
+    var starts := Vector2(lerpf(80.0, 100.0, inverse_lerp(SPEED_MIN, SPEED_MAX, player_speed)), [86.0, 92.0, 98.0][difficulty])
+    if local_duel:
+        starts.y = lerpf(80.0, 100.0, inverse_lerp(SPEED_MIN, SPEED_MAX, cpu_speed))
+    elif autoplay:
+        starts = Vector2(92.0, 92.0)
+    spin_rpm = Brawl.rpm_for(starts.x)
+    cpu_rpm = Brawl.rpm_for(starts.y)
+    brawl = Brawl.new()
+    brawl.setup(self, starts)
+    if autoplay and shots_dir.is_empty():
+        return
+    brawl_art = BrawlFX.new()
+    add_child(brawl_art)
+    brawl_art.setup(brawl, func(at: Vector3, speed: float):
+        if fx:
+            fx.impact(at, speed, brawl.time))
+    brawl.art = brawl_art
+    brawl_hud = BrawlHUD.new()
+    battle_ui.add_child(brawl_hud)
+    battle_ui.move_child(brawl_hud, 0)
+    brawl_hud.setup(self)
+
+
+func _clear_brawl() -> void:
+    brawl = null
+    if brawl_art:
+        brawl_art.free()
+        brawl_art = null
+    if brawl_hud:
+        brawl_hud.free()
+        brawl_hud = null
+
+
+# Held keys steer; the camera looks along -z, so up on screen is -z. A lone
+# player may use the arrows as well.
+func _brawl_input() -> void:
+    for i in (2 if local_duel else 1):
+        var keys: Array = Brawl.MOVE[i]
+        var held := func(j: int) -> float:
+            return 1.0 if Input.is_key_pressed(keys[j]) or (not local_duel and Input.is_key_pressed(Brawl.MOVE[1][j])) else 0.0
+        brawl.sides[i].wish = Vector3(held.call(1) - held.call(0), 0.0, held.call(3) - held.call(2)).limit_length(1.0)
+
+
+func _brawl_key(key: int) -> bool:
+    for i in (2 if local_duel else 1):
+        if Brawl.ACTIONS[i].has(key):
+            brawl.act(self, i, Brawl.ACTIONS[i][key])
+            return true
+    return false
+
+
+# A skill went off: its sound, and for an ultimate the caster's screen art.
+func brawl_cast(i: int, role: int, slot: int, title: String) -> void:
+    if audio:
+        audio.special(i, Skills.CUES[role])
+    if slot != Brawl.ULTIMATE or fx == null:
+        return
+    var overlay := preload("res://scripts/game/skill_screen.gd").new()
+    battle_ui.add_child(overlay)
+    battle_ui.move_child(overlay, 0)
+    overlay.setup(i, role, Color(Skills.COLORS[role]), (first_name if i == 0 else second_name) + "  ·  " + title)
+    skill_screen.append(overlay)
+    if director:
+        director.skill()
+
+
+# A knocked-out top comes apart, so it looks and sounds like a burst.
+func _look(reason: String) -> String:
+    return {"ko": "burst", "both_ko": "both_burst"}.get(reason, reason)
 
 
 func _physics_process(delta: float) -> void:
@@ -1365,7 +1460,8 @@ func _physics_process(delta: float) -> void:
         venue.flash = 1.0
         fx.impact(_hit_ring.node.position, _last_hit_dv, t)
         if director:
-            director.impact(_last_hit_dv)
+            # Brawls trade many blows; only an ultimate slows them down.
+            director.impact(minf(_last_hit_dv, 1.1) if brawl else _last_hit_dv)
     if audio and _in_hit and not previous_contact:
         audio.hit(t, _last_hit_dv)
     if league and _in_hit and not previous_contact:
@@ -1384,6 +1480,16 @@ func _physics_process(delta: float) -> void:
         if not (p.is_finite() and top.linear_velocity.is_finite()
                 and top.angular_velocity.is_finite()):
             _finite = false
+    if brawl:
+        if not autoplay:
+            _brawl_input()
+        var over := brawl.tick(self, delta)
+        if over != "":
+            judge._finish([0, 2, 1, 0][brawl.lost], over, t, step)
+            if over.ends_with("ko"):
+                _scatter(brawl.lost)
+            _end_battle()
+        return
     if league and _check_exits(step, t):
         return
     var broken := burst.sample(_in_hit, _last_hit_dv)
@@ -1488,7 +1594,7 @@ func _end_battle() -> void:
         for i in 2:
             if judge.winner == 0 or judge.winner == 2 - i:
                 var loser: DiagnosticTop = player if i == 0 else cpu
-                fx.finish(judge.reason, loser.global_position, i)
+                fx.finish(_look(judge.reason), loser.global_position, i)
     # Slow only the visual departure and debris after the deciding tick.
     if fx and (not departures.is_empty() or not debris.is_empty()):
         fx.speed = BattleFX.FINISH_SPEED
@@ -1520,10 +1626,11 @@ func _end_battle() -> void:
         text = "P%d %s" % [judge.winner, "贏得比賽" if league and circuit.complete() else "贏得本局"]
     if audio:
         var sound_winner := 1 if local_duel and judge.winner != 0 else judge.winner
-        audio.finish(judge.reason, sound_winner, league and circuit.complete())
+        audio.finish(_look(judge.reason), sound_winner, league and circuit.complete())
     var why := {"dash": "衝刺落袋", "pocket": "落袋", "out": "出界", "both_exit": "同時離場",
         "burst": "爆裂分解", "both_burst": "同時分解", "fall": "倒地", "spin_out": "停轉", "time_limit": "時間到",
-        "both_fall": "同時倒地", "both_spin_out": "同時停轉"}
+        "both_fall": "同時倒地", "both_spin_out": "同時停轉",
+        "ko": "擊破", "both_ko": "同時擊破"}
     var accent := Color("ffcd79")
     if judge.winner != 0:
         accent = Color("64dfff") if judge.winner == 1 else Color("ff9775")
@@ -1532,10 +1639,19 @@ func _end_battle() -> void:
     result_label.text = "%s（%s）" % [text, why.get(judge.reason, judge.reason)]
     var d: PackedStringArray = []
     d.append("時間 %.2f 秒    碰撞 %d 次    最大撞擊 %.2f m/s" % [judge.end_time, hits, _max_hit_dv])
-    d.append(first_name + "    發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
-        aim_deg, player_speed, spin_rpm, player.current_rpm(), player.current_tilt_deg()])
-    d.append(second_name + "  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
-        cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
+    if brawl:
+        for i in 2:
+            var s := brawl.sides[i]
+            d.append("%s    造成傷害 %d    剩餘裝甲 %d%%    剩餘轉速 %d%%" % [first_name if i == 0 else second_name,
+                roundi(s.dealt), ceili(100.0 * s.hp / s.max_hp), ceili(s.spin)])
+        print("brawl hp=%.3f,%.3f spin=%.1f,%.1f dealt=%.0f,%.0f roles=%d,%d" % [brawl.sides[0].hp / brawl.sides[0].max_hp,
+            brawl.sides[1].hp / brawl.sides[1].max_hp, brawl.sides[0].spin, brawl.sides[1].spin,
+            brawl.sides[0].dealt, brawl.sides[1].dealt, player_type, cpu_type])
+    else:
+        d.append(first_name + "    發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+            aim_deg, player_speed, spin_rpm, player.current_rpm(), player.current_tilt_deg()])
+        d.append(second_name + "  發射 %.0f° %.2f m/s %.0f RPM → 結束時 %.0f RPM、傾斜 %.1f°" % [
+            cpu_aim_deg, cpu_speed, cpu_rpm, cpu.current_rpm(), cpu.current_tilt_deg()])
     if league:
         d.append("%s %d 比 %d %s　本局 +%d　R %s" % [first_name, circuit.score.x, circuit.score.y, second_name,
             circuit.awarded, ("生涯選單" if career else ("對戰表" if cup else "新比賽")) if circuit.complete() else "下一局"])
@@ -1744,7 +1860,13 @@ func _unhandled_input(event: InputEvent) -> void:
             elif audio:
                 audio.cue("champion")
             return
-    if event.pressed and not autoplay and phase != Phase.RESULT:
+    if brawling and phase == Phase.BATTLE:
+        # R and the other shortcuts would restart or cover a live fight.
+        if event.pressed and not autoplay and not pending_launch and _brawl_key(key):
+            return
+        if key not in [KEY_C, KEY_M]:
+            return
+    if event.pressed and not autoplay and not brawling and phase != Phase.RESULT:
         if key == KEY_Z or (local_duel and key == KEY_O):
             skills.toggle(0 if key == KEY_Z else 1)
             return
@@ -1848,6 +1970,7 @@ func _duel_status(i: int, angle: float, rpm: float, power: float, held: bool) ->
 
 
 func _update_hud() -> void:
+    hud.visible = not brawling or phase == Phase.AIM
     var lines: PackedStringArray = []
     var sound_status := ""
     if audio:
@@ -1860,6 +1983,14 @@ func _update_hud() -> void:
     if league:
         lines.append("搶 4 分　第 %d 局　%s %d 比 %d %s　%s" % [
             circuit.round_no, first_name, circuit.score.x, circuit.score.y, second_name, Tournament.STAGES[mini(2, cup.stage)] if cup else ("生涯 Lv.%d" % menu.profile.level() if career else "N 新比賽")])
+    if brawling:
+        lines.append("即時格鬥　裝甲歸零或停轉即敗，限時 60 秒")
+        lines.append("P1 空白鍵、P2 Enter 蓄力，放開就緒。力道越大，開場轉速越高" if local_duel
+            else "按住空白鍵蓄力，放開發射。力道越大，開場轉速越高　%d%%" % roundi(80 + 20 * charge))
+        lines.append("P1 WASD・空白衝刺・123・R・Q/E　P2 方向鍵・Enter 衝刺・JKL・I・U/O" if local_duel
+            else "開戰後　WASD 移動　空白鍵衝刺　1 2 3 技能　R 終極技　Q E 道具")
+        hud.text = "\n".join(lines)
+        return
     match phase:
         Phase.AIM:
             if local_duel:

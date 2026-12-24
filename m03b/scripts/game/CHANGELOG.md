@@ -4,7 +4,7 @@
 
 ## 從 GitHub Actions 取得與執行
 
-1. 在 GitHub 的 Actions 選取「SPIN ARENA M8.4 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M8.4-Win64（免安裝版）或 SPIN-ARENA-M8.4-Setup（安裝程式，M8.2 起）。下載需要登入 GitHub，成品保留 30 天。
+1. 在 GitHub 的 Actions 選取「SPIN ARENA M9.0 Windows」，開啟成功的執行紀錄，從 Artifacts 下載 SPIN-ARENA-M9.0-Win64（免安裝版）或 SPIN-ARENA-M9.0-Setup（安裝程式，M8.2 起）。下載需要登入 GitHub，成品保留 30 天。
 2. 將 ZIP 全部解壓縮到同一個資料夾。請將 SPIN-ARENA.exe、SPIN-ARENA.pck 和 spin_native.windows.template_release.x86_64.dll 放在一起（DLL 的載入設定已包在 .pck 裡），保留隨附的 Godot 授權檔。遊戲未做程式碼簽章。可用 PowerShell 的 Get-FileHash 比對 SHA256SUMS.txt。
 3. 執行 SPIN-ARENA.exe。主選單可選玩家對電腦或同機雙人，再選搶四分賽或經典單局。初次可用標準難度，方向不變，按住空白鍵蓄力到中段後放開。
 4. 若顯示卡無法初始化，請確認電腦支援 OpenGL 3.3。遊戲使用系統中文字型。執行期間無需下載模型、素材或安裝 Godot。
@@ -445,3 +445,16 @@ M7.1 沒有改變遊戲內容。挑戰難度「讀玩家發射方向」的試驗
 - 物理、技能效果與能量規則都不變，只改挑戰難度電腦的起始能量與可施放的時間。
 - 分析與數據在儲存庫的 docs/M8_4_RESULTS.md。
 - 開發者：自動對戰加 -- no_skill_edge 可關閉這項優勢，用來比較；結果和 M8.3 的挑戰難度逐場相同。test_tactics.gd 驗證起始能量、攻擊型在 1 秒前施放、平衡型與標準難度仍等 1 秒、no_skill_edge 與同機雙人沒有優勢。
+
+## M9.0 即時格鬥
+
+新增可以全程操控陀螺的賽制，成為主選單的預設選項。操作方式參考 Steam 遊戲 Gyro Buster；技能、名稱、圖示與特效都是本作自製，沒有使用該遊戲的素材。
+
+- 開戰後以 WASD 移動、空白鍵衝刺、1 2 3 放技能、R 放終極技、Q E 使用道具。同機雙人的 P2 使用方向鍵、Enter、J K L、I、U O。
+- 裝甲歸零（擊破）或轉速歸零（停轉）即落敗，限時 60 秒，時間到比較裝甲比例。
+- 四種型號各有三招冷卻技能和一招終極技，共 16 招：追蹤彈、引力、護盾、震波、強化衝刺、領域與補轉。
+- 新的對戰介面：分段裝甲條、轉速條、能量條、倒數計時、技能冷卻按鈕與傷害數字。
+- 電腦會追擊、繞行、離開領域、閃避追蹤彈，並依難度調整反應時間、施放機率與傷害。
+- 陀螺仍由原本的物理引擎計算碰撞。這個賽制另外加上直立輔助和場邊反彈，讓陀螺在高速操控下不會倒地或飛出場。
+- 搶四分賽、經典單局、錦標賽、生涯的規則與物理都不變。
+- 開發者：規則在 brawl.gd，特效在 brawl_fx.gd，介面在 brawl_hud.gd。自動對戰加 -- autoplay brawl 可讓雙方都由電腦操控。test_brawl.gd 從選單、按鍵到結算檢查整個流程。
