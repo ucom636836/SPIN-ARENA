@@ -393,6 +393,8 @@ func _catalog(slot: int) -> void:
         button.icon = profile.Parts.part_art(slot, j)
         button.expand_icon = true
         button.add_theme_constant_override("icon_max_width", 52)
+        button.add_theme_constant_override("h_separation", 12)
+        button.alignment = HORIZONTAL_ALIGNMENT_LEFT
         button.add_theme_color_override("icon_disabled_color", Color(1, 1, 1, 1.0 if collected else 0.5))
         button.disabled = collected or price > profile.coins or profile.blocked
         var tint := Color(["abc3da", "74eadb", "ae99ff", "ffc666"][rank])
@@ -425,6 +427,9 @@ func _tasks() -> void:
         b.custom_minimum_size.y = 62
         b.add_theme_color_override("font_disabled_color", Color("abc3da"))
         b.add_theme_stylebox_override("disabled", _style("0e2036", "253851"))
+        b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+        for state in ["normal", "hover", "pressed", "disabled"]:
+            b.get_theme_stylebox(state).content_margin_left = 14   # no icon: keep the text off the border
     if profile.blocked:
         notice.text = profile.warning
 
